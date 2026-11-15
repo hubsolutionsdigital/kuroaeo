@@ -471,8 +471,16 @@ async function renderPerformanceAdmin(body) {
   const dfsDevice = h('select', { class: 'select' }, [['desktop', 'Desktop'], ['mobile', 'Mobile']].map(([v, l]) => h('option', { value: v, selected: (dfs.device || 'desktop') === v }, l)));
   const dfsLocation = h('input', { class: 'input', value: dfs.location || 'Singapore', placeholder: 'Singapore' });
 
+  const gpt = data.dashboard.chatgpt || {};
+  const gptOn = h('input', { type: 'checkbox', checked: Boolean(gpt.enabled) });
+  const gptSource = h('select', { class: 'select' },
+    h('option', { value: 'keywords', selected: (gpt.source || 'keywords') === 'keywords' }, `Each tracked keyword (${gpt.keywords || 0})`),
+    h('option', { value: 'prompts', selected: gpt.source === 'prompts' }, `The Prompts list (${gpt.prompts || 0})`));
+  const gptFreq = h('select', { class: 'select' }, [['weekly', 'Every week'], ['daily', 'Every day']].map(([v, l]) => h('option', { value: v, selected: (gpt.frequency || 'weekly') === v }, l)));
+
   const save = async () => {
     await api('PUT', `/api/admin/projects/${p.id}/analytics`, {
+      chatgpt: { enabled: gptOn.checked, source: gptSource.value, frequency: gptFreq.value },
       ga4Property: ga4.value, gscSite: gsc.value, start: start.value, country: country.value,
       semrush: { enabled: semOn.checked, clientToggle: semClient.checked, domain: semDomain.value, database: semDb.value },
       dataforseo: { enabled: dfsOn.checked, domain: dfsDomain.value, brand: dfsBrand.value, frequency: dfsFreq.value, device: dfsDevice.value, location: dfsLocation.value },
@@ -593,6 +601,27 @@ async function renderPerformanceAdmin(body) {
     h('div', { class: 'row-flex' }, dfsBtn, estimate),
     dfsStatus(dfs, s), dfsTestBox(p));
 
+  const gptBtn = h('button', { class: 'btn primary' }, '↻ Ask ChatGPT now');
+  gptBtn.addEventListener('click', () => sync(gptBtn, 'chatgpt'));
+  const gptEstimate = h('span', { class: 'muted small' });
+  const updateGptEstimate = () => {
+    const n = gptSource.value === 'prompts' ? (gpt.prompts || 0) : (gpt.keywords || 0);
+    const monthly = n * (gptFreq.value === 'daily' ? 30 : 4.3) * (gpt.costPerCheck || 0.004);
+    gptEstimate.textContent = n ? `${n} ${gptSource.value === 'prompts' ? 'prompts' : 'keywords'} × ${gptFreq.value === 'daily' ? 'every day' : 'every week'} ≈ US$${monthly < 1 ? monthly.toFixed(2) : monthly.toFixed(1)} a month.` : (gptSource.value === 'prompts' ? 'Upload the Prompts sheet first.' : 'Upload the keyword sheet first.');
+  };
+  gptSource.addEventListener('change', updateGptEstimate);
+  gptFreq.addEventListener('change', updateGptEstimate);
+  updateGptEstimate();
+  const gptCard = h('div', { class: 'card card-pad', style: { display: 'grid', gap: '12px' } },
+    h('h3', { style: { margin: 0 } }, '✨ ChatGPT answers (DataForSEO)'),
+    h('p', { class: 'muted small', style: { margin: 0 } }, 'Asks ChatGPT each keyword or prompt (with web search, from the location on the card above) and records whether the business is named, in which place among the businesses ChatGPT names, and whether its website is cited. Uses the website domain and business name from the card above. About US$0.004 per answer.'),
+    h('div', { class: 'two-col' },
+      h('label', { class: 'field' }, 'What to ask ChatGPT', gptSource),
+      h('label', { class: 'field' }, 'How often', gptFreq)),
+    h('label', { class: 'row-flex small' }, gptOn, 'Ask ChatGPT automatically'),
+    h('div', { class: 'row-flex' }, gptBtn, gptEstimate),
+    gptStatus(gpt), gptTestBox(p));
+
   const semCard = h('div', { class: 'card card-pad', style: { display: 'grid', gap: '12px' } },
     h('h3', { style: { margin: 0 } }, '📡 Live rankings (SEMrush), optional'),
     h('p', { class: 'muted small', style: { margin: 0 } }, 'Daily positions from SEMrush, so clients can check our numbers against a tool they know. Clients see a “Live rankings” switch that is off by default, so nobody is overwhelmed.'),
@@ -648,7 +677,7 @@ async function renderPerformanceAdmin(body) {
     h('div', { class: 'between' },
       h('p', { class: 'muted', style: { margin: 0 } }, 'Connect the client’s data to show how the SEO and AEO work is growing their business.'),
       h('a', { class: 'btn', href: `${clientUrl(p)}#performance`, target: '_blank', rel: 'noopener' }, 'View client dashboard ↗')),
-    googleCard, dfsCard, semCard, dataCard));
+    googleCard, dfsCard, gptCard, semCard, dataCard));
 }
 
 /* ---------- feedback inbox ---------- */
@@ -776,6 +805,41 @@ function dfsTestBox(p) {
   return h('div', { style: { display: 'grid', gap: '8px', borderTop: '1px solid var(--line)', paddingTop: '12px' } },
     h('div', { class: 'muted small' }, 'Not sure it works? Test one keyword: it shows what Google returned, whether there was an AI Overview, and which sources it named (about US$0.006).'),
     h('div', { class: 'row-flex' }, kw, btn), out);
+}
+
+function gptStatus(gpt) {
+  const box = (bg, ink, ...kids) => h('div', { class: 'small', style: { background: bg, color: ink, padding: '10px 12px', borderRadius: '10px', display: 'grid', gap: '4px' } }, ...kids);
+  if (!gpt.configured) return box('var(--amber)', 'var(--amber-ink)', h('strong', null, 'Not connected yet.'), 'It uses the same DataForSEO login as the Google AI Overview check.');
+  if (gpt.lastError) return box('var(--red)', 'var(--red-ink)', h('strong', null, `⚠ The last check had a problem${gpt.lastErrorAt ? ` ${timeAgo(gpt.lastErrorAt.replace('T', ' ').slice(0, 19))}` : ''}:`), gpt.lastError);
+  if (!gpt.lastRun) return box('var(--blue)', 'var(--blue-ink)', h('strong', null, 'ChatGPT has not been asked yet.'), 'Press “Ask ChatGPT now”. Clients see the results on their Performance page after the first check.');
+  const sm = gpt.lastSummary || {};
+  return box('var(--ok)', 'var(--ok-ink)', h('strong', null, `✓ Asked ChatGPT ${gpt.lastCount} times ${timeAgo(gpt.lastRun.replace('T', ' ').slice(0, 19))} for US$${gpt.lastCost}.`),
+    `The business was named in ${sm.named} answers${sm.first ? ` (named first in ${sm.first})` : ''}, and its website cited in ${sm.cited}.`);
+}
+
+function gptTestBox(p) {
+  const q = h('input', { class: 'input', placeholder: 'e.g. best family lawyer in singapore', style: { maxWidth: '360px' } });
+  const out = h('div');
+  const btn = h('button', { class: 'btn' }, '🔍 Ask ChatGPT one question');
+  btn.addEventListener('click', async () => {
+    if (!q.value.trim()) { toast('Type a keyword or question.', true); return; }
+    btn.disabled = true;
+    out.replaceChildren(h('div', { class: 'spinner' }), h('div', { class: 'muted small' }, 'ChatGPT can take up to two minutes to answer.'));
+    try {
+      const r = await api('POST', `/api/admin/projects/${p.id}/chatgpt/test`, { prompt: q.value });
+      out.replaceChildren(h('div', { class: 'small dfs-test' },
+        h('div', null, h('strong', null, `“${r.prompt}”`), ` · cost US$${r.cost}`),
+        h('div', null, h('strong', null, 'The business: '), r.named ? `✓ named${r.pos ? `, #${r.pos} of the businesses ChatGPT named` : ''}` : 'not named', r.cited ? ` · website cited (source #${r.citePos})` : ' · website not cited'),
+        r.brands.length ? h('div', null, h('strong', null, 'Businesses named, in order: '), r.brands.map((x, i) => `${i + 1}. ${x}`).join(' · ')) : null,
+        r.sources.length ? h('div', null, h('strong', null, 'Sources cited: '), r.sources.map((x, i) => `${i + 1}. ${x}`).join(' · ')) : null,
+        r.snippet ? h('div', null, h('strong', null, 'Where it names the business: '), `“${r.snippet}”`) : null,
+        r.answer ? h('details', null, h('summary', null, 'ChatGPT’s answer'), h('div', { class: 'muted', style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, r.answer)) : null));
+    } catch (err) { out.replaceChildren(h('div', { class: 'small', style: { color: 'var(--red-ink)' } }, err.message)); }
+    btn.disabled = false;
+  });
+  return h('div', { style: { display: 'grid', gap: '8px', borderTop: '1px solid var(--line)', paddingTop: '12px' } },
+    h('div', { class: 'muted small' }, 'Try one question first: it shows ChatGPT’s answer, the businesses it named in order, and the sources it cited (about US$0.004).'),
+    h('div', { class: 'row-flex' }, q, btn), out);
 }
 
 /* ---------- settings ---------- */

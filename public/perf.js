@@ -215,7 +215,7 @@ function aiWins(rep) {
     const first = places.filter((x) => x.p.pos === 1);
     return {
       baseline: Boolean(a.baseline), present: places.filter((x) => x.p.present !== false).length,
-      live: Boolean(a.live), named: places.filter((x) => x.p.named).length, cited: places.filter((x) => x.p.cited).length,
+      mention: Boolean(a.mention), live: Boolean(a.live), named: places.filter((x) => x.p.named).length, cited: places.filter((x) => x.p.cited).length,
       engine: a.engine, label: a.label, total: rep.rows.length, checked: places.length,
       shown: places.filter((x) => x.p.shown).length, first: first.length, firstExample: first[0] ? first[0].keyword : null,
     };
@@ -234,14 +234,14 @@ function aiTiles(list) {
   const tiles = [];
   const lead = [...list].sort((a, b) => b.first - a.first || b.shown - a.shown)[0];
   if (lead && lead.first) tiles.push(h('div', { class: 'stat ai-stat' },
-    h('div', { class: 'k' }, lead.live ? `✨ First source in ${lead.engine}` : `✨ #1 in ${lead.engine}`),
+    h('div', { class: 'k' }, lead.mention ? `✨ Named first in ${lead.engine}` : lead.live ? `✨ First source in ${lead.engine}` : `✨ #1 in ${lead.engine}`),
     h('div', { class: 'v' }, String(lead.first), h('small', null, lead.first === 1 ? 'keyword' : 'keywords')),
     lead.firstExample ? h('div', { class: 'stat-deltas' }, h('span', { class: 'muted' }, `incl. “${lead.firstExample}”`)) : null));
   for (const w of list.slice(0, 3)) {
     tiles.push(h('div', { class: 'stat ai-stat' },
-      h('div', { class: 'k' }, `✨ Shown in ${w.engine}`),
+      h('div', { class: 'k' }, w.mention ? `✨ Named in ${w.engine}` : `✨ Shown in ${w.engine}`),
       h('div', { class: 'v' }, String(w.shown), h('small', null, `of ${w.total} keywords`)),
-      h('div', { class: 'stat-deltas' }, h('span', { class: 'muted' }, w.live ? `${w.label} · AI Overview shown for ${w.present} of ${w.checked}` : w.label))));
+      h('div', { class: 'stat-deltas' }, h('span', { class: 'muted' }, w.live && !w.mention ? `${w.label} · AI Overview shown for ${w.present} of ${w.checked}` : w.label))));
   }
   return tiles;
 }
@@ -285,7 +285,9 @@ function perfSummary(data) {
   const lead = [...aiAnswers].sort((a, b) => b.first - a.first || b.shown - a.shown)[0];
   if (lead && lead.shown) {
     out.push(lead.first
-      ? lead.live
+      ? lead.mention
+        ? `ChatGPT names you first for ${lead.first} ${lead.first === 1 ? 'keyword' : 'keywords'}${lead.firstExample ? `, including “${lead.firstExample}”` : ''}, and names or cites you for ${lead.shown} of the ${lead.total} keywords we track.`
+        : lead.live
         ? `${lead.engine} cites you as its first source for ${lead.first} ${lead.first === 1 ? 'keyword' : 'keywords'}${lead.firstExample ? `, including “${lead.firstExample}”` : ''}, and cites or names you for ${lead.shown} of the ${lead.total} keywords we track.`
         : `In ${lead.engine}, you are the first business named for ${lead.first} ${lead.first === 1 ? 'keyword' : 'keywords'}${lead.firstExample ? `, including “${lead.firstExample}”` : ''}, and you appear for ${lead.shown} of ${lead.total} keywords we track.`
       : `You appear in ${lead.engine} for ${lead.shown} of the ${lead.total} keywords we track.`);
@@ -346,6 +348,11 @@ function aiBadge(p, keyword, engine, label) {
     return p.live ? h('button', { class: 'linklike muted small', onclick: () => aiEvidence(p, keyword, engine, label) }, 'Not shown') : h('span', { class: 'muted small' }, 'Not shown');
   }
   const kids = [];
+  if (p.live && p.mention) {
+    if (p.named) kids.push(h('span', { class: `ai-badge${p.pos === 1 ? ' first' : ''}` }, p.pos ? `Named #${p.pos}` : 'Named'));
+    if (p.cited) kids.push(h('span', { class: 'ai-badge named' }, 'Cited'));
+    return h('button', { class: 'ai-btn', title: 'See what ChatGPT answered', onclick: () => aiEvidence(p, keyword, engine, label) }, kids);
+  }
   if (p.live) {
     if (p.cited) kids.push(h('span', { class: `ai-badge${p.pos === 1 ? ' first' : ''}` }, `Source #${p.pos}`));
     if (p.named) kids.push(h('span', { class: 'ai-badge named' }, 'Named'));
@@ -358,14 +365,34 @@ function aiBadge(p, keyword, engine, label) {
 // The evidence behind a live AI Overview result, so it can be checked.
 function aiEvidence(p, keyword, engine, label) {
   const us = (S.project && (S.project.client_name || S.project.name)) || 'you';
-  openDrawer(`${engine}: “${keyword}”`, `${label}. Searched from Google’s servers (not signed in), so your own search can show a different answer.`, [
-    h('div', { class: 'ai-ev-status' }, p.cited
-      ? `✓ ${us} is source #${p.pos} of the sources Google cited${p.named ? ', and the answer names you.' : '.'}`
-      : p.named ? `✓ The answer names ${us}, but does not list your website as a source.` : `${us} was not cited or named in this AI Overview.`),
+  openDrawer(`${engine}: “${keyword}”`, `${label}. ${p.mention ? 'Asked through DataForSEO, not signed in to ChatGPT' : 'Searched from Google’s servers, not signed in'}, so your own search can show a different answer.`, [
+    h('div', { class: 'ai-ev-status' }, p.mention
+      ? (p.named ? `✓ ChatGPT names ${us}${p.pos ? `: #${p.pos} of the businesses it named` : ''}${p.cited ? ', and cites your website as a source.' : '.'}` : p.cited ? `ChatGPT cites your website as a source, but does not name ${us} in its answer.` : `ChatGPT did not name or cite ${us} in this answer.`)
+      : p.cited
+        ? `✓ ${us} is source #${p.pos} of the sources Google cited${p.named ? ', and the answer names you.' : '.'}`
+        : p.named ? `✓ The answer names ${us}, but does not list your website as a source.` : `${us} was not cited or named in this AI Overview.`),
+    p.prompt && p.prompt !== keyword ? h('p', { class: 'muted small' }, `Question asked: “${p.prompt}”`) : null,
+    (p.brands || []).length ? [h('h4', null, 'Businesses ChatGPT named, in order'), h('ol', { class: 'ai-ev-sources' }, p.brands.map((x, i) => h('li', { class: p.named && i === p.pos - 1 ? 'us' : '' }, x)))] : null,
     p.snippet ? [h('h4', null, 'Where the answer names you'), h('blockquote', { class: 'ai-ev-quote' }, p.snippet)] : null,
-    (p.sources || []).length ? [h('h4', null, 'Sources Google cited, in order'), h('ol', { class: 'ai-ev-sources' }, p.sources.map((x, i) => h('li', { class: p.cited && i === p.pos - 1 ? 'us' : '' }, x)))] : null,
-    h('p', { class: 'muted small' }, 'Google writes a new AI Overview for each search, so the sources and their order can change from one search to the next. We check every week and show the latest result.'),
+    (p.sources || []).length ? [h('h4', null, `Sources ${p.mention ? 'ChatGPT' : 'Google'} cited, in order`), h('ol', { class: 'ai-ev-sources' }, p.sources.map((x, i) => h('li', { class: p.cited && i === (p.mention ? p.citePos : p.pos) - 1 ? 'us' : '' }, x)))] : null,
+    h('p', { class: 'muted small' }, `${p.mention ? 'ChatGPT writes a new answer' : 'Google writes a new AI Overview'} for each search, so what it names and cites can change from one search to the next. We check regularly and show the latest result.`),
   ]);
+}
+
+// ChatGPT answers for the tracked prompts (when prompts, not keywords, are asked).
+function chatgptPromptsCard(cp) {
+  if (!cp || !cp.rows.length) return null;
+  const done = cp.rows.filter((r) => r.checked !== false);
+  const named = done.filter((r) => r.named).length;
+  const first = done.filter((r) => r.pos === 1).length;
+  return h('div', { class: 'card card-pad', style: { marginBottom: '16px' } },
+    h('h3', { style: { margin: '0 0 4px' } }, '✨ Your business in ChatGPT answers'),
+    h('div', { class: 'muted small', style: { marginBottom: '10px' } }, `We asked ChatGPT ${done.length} questions people ask (${cp.label}). You were named in ${named}${first ? `, first in ${first}` : ''}. Click a result to see the answer’s businesses and sources.`),
+    h('div', { class: 'table-wrap', style: { maxHeight: '420px' } }, h('table', { class: 'data' },
+      h('thead', null, h('tr', null, h('th', null, 'Question'), h('th', null, 'Result'))),
+      h('tbody', null, cp.rows.map((r) => h('tr', null,
+        h('td', { class: 'primary' }, r.prompt),
+        h('td', { class: 'nowrap' }, r.checked === false ? h('span', { class: 'muted small' }, 'Not checked yet') : aiBadge(r, r.prompt, 'ChatGPT', cp.label))))))));
 }
 
 // Our month-end ranking report for every keyword, read-only, so clients can
@@ -401,7 +428,7 @@ function rankingReportCard(rep) {
       h('h3', { style: { margin: 0 } }, 'Keyword rankings, month by month'), q),
     h('div', { class: 'muted small', style: { marginBottom: '10px' } },
       last >= 0
-        ? `From our month-end ranking reports (${rep.name}). In ${rep.months[last].label}, ${hit} of ${rep.rows.length} keywords ranked within or better than our projection (✓ on target).${rep.next ? ' “Projected” is our projection for the coming months.' : ''}${(rep.ai || []).length ? ' ✨ columns show where AI answers cite or name you; click a result to see what the AI Overview showed.' : ''}`
+        ? `From our month-end ranking reports (${rep.name}). In ${rep.months[last].label}, ${hit} of ${rep.rows.length} keywords ranked within or better than our projection (✓ on target).${rep.next ? ' “Projected” is our projection for the coming months.' : ''}${(rep.ai || []).length ? ' ✨ columns show where AI answers cite or name you; click a result to see what the AI answer showed.' : ''}`
         : `Your ${rep.rows.length} keywords and our projected rankings (${rep.name}). Actual rankings appear here after each month-end report.`),
     h('div', { class: 'table-wrap', style: { maxHeight: '460px' } }, h('table', { class: 'data' },
       h('thead', null, h('tr', null,
@@ -533,12 +560,14 @@ async function renderPerformance(root) {
   }
 
   const reportTable = rankingReportCard(data.rankingReport);
+  const gptCard = chatgptPromptsCard(data.chatgptPrompts);
 
   root.replaceChildren(head,
     data.sample ? h('div', { class: 'chip warn', style: { marginBottom: '12px' } }, 'Sample numbers for this preview. Your real Google data appears once it is connected.') : '',
     summary.length ? h('div', { class: 'card summary' }, h('div', { class: 'summary-label' }, 'Summary'), summary.map((p) => h('p', null, p))) : '',
     rankRow.length ? h('div', { class: 'stats perf-stats' }, rankRow) : '',
     reportTable || '',
+    gptCard || '',
     tiles.length ? h('div', { class: 'stats perf-stats' }, tiles) : '',
     charts.length ? h('div', { class: 'viz-grid' }, charts) : '',
     kwTable || '');

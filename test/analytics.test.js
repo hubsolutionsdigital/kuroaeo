@@ -381,3 +381,99 @@ test('an AI column dated at the start of the campaign is a baseline, not the lat
   ]);
   assert.deepEqual(rep.rows[0].ai, [{ shown: false, pos: null }, { shown: true, pos: 2 }]);
 });
+
+test('asks ChatGPT and records where the business is named and cited', async () => {
+  process.env.DATAFORSEO_LOGIN = 'me@agency.test';
+  process.env.DATAFORSEO_PASSWORD = 'pw';
+  const pid = project();
+  const ds = Number(db.prepare("INSERT INTO datasets (project_id, tab, name, kind, columns) VALUES (?, 'keywords', 'Keywords', 'table', ?)")
+    .run(pid, JSON.stringify(['Keyword', 'Actual Ranking (Month 1)', 'ChatGpt Ranking · Current Ranking - 28-09-2026'])).lastInsertRowid);
+  const ins = db.prepare("INSERT INTO items (dataset_id, project_id, tab, kind, item_key, label, position, data) VALUES (?, ?, 'keywords', 'row', ?, ?, ?, ?)");
+  ins.run(ds, pid, 'keywords:family lawyer singapore', 'family lawyer singapore', 0, JSON.stringify(['family lawyer singapore', 40, 'NA']));
+  ins.run(ds, pid, 'keywords:annulment singapore', 'annulment singapore', 1, JSON.stringify(['annulment singapore', 30, 'NA']));
+  analytics.saveSettings(pid, { dataforseo: { domain: 'dotchambers.com', brand: 'DOT CHAMBERS LLC', location: 'Singapore' }, chatgpt: { enabled: true, source: 'keywords' } });
+
+  // Shaped like the documented Live ChatGPT LLM Scraper result.
+  const answers = {
+    'family lawyer singapore': {
+      markdown: 'Here are well-regarded family law firms in Singapore:\n\n1. **PKWA Law Practice LLC** - fixed fees.\n2. **DOT Chambers LLC** - transparent pricing for uncontested divorce.\n3. **Harry Elias Partnership LLP**.',
+      sources: [{ type: 'chat_gpt_source', title: 'Divorce Lawyer Singapore', domain: 'www.pkwalaw.com', url: 'https://www.pkwalaw.com/?utm_source=chatgpt.com' },
+        { type: 'chat_gpt_source', title: 'Family Lawyers | DOT Chambers', domain: 'www.dotchambers.com', url: 'https://www.dotchambers.com/family?utm_source=chatgpt.com' }],
+      brand_entities: [{ type: 'chat_gpt_brand_entity', title: 'Harry Elias Partnership LLP', urls: [] },
+        { type: 'chat_gpt_brand_entity', title: 'DOT Chambers LLC', urls: [{ url: 'https://www.dotchambers.com/', domain: 'www.dotchambers.com' }] },
+        { type: 'chat_gpt_brand_entity', title: 'PKWA Law Practice LLC', urls: [{ domain: 'www.pkwalaw.com' }] }],
+      items: [{ type: 'chat_gpt_text', rank_group: 1, markdown: '...' }],
+    },
+    'annulment singapore': { markdown: 'An annulment declares a marriage void...', sources: [], brand_entities: [], items: [] },
+  };
+  const bodies = [];
+  const fakeFetch = async (url, opts) => {
+    assert.equal(url, 'https://api.dataforseo.com/v3/ai_optimization/chat_gpt/llm_scraper/live/advanced');
+    const [task] = JSON.parse(opts.body);
+    bodies.push(task);
+    return { ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.004, result: [answers[task.keyword]] }] }) };
+  };
+  const r = await analytics.syncProject(pid, { only: 'chatgpt', fetchImpl: fakeFetch });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(bodies.map((b) => [b.keyword, b.location_name, b.language_code, b.force_web_search]), [
+    ['family lawyer singapore', 'Singapore', 'en', true], ['annulment singapore', 'Singapore', 'en', true]]);
+
+  const rep = analytics.dashboard(pid).rankingReport;
+  const j = rep.ai.findIndex((a) => a.engine === 'ChatGPT');
+  assert.equal(rep.ai[j].live, true, 'the live answer replaces the "when we started" ChatGPT column');
+  const fam = rep.rows[0].ai[j];
+  assert.equal(fam.named, true);
+  assert.equal(fam.pos, 2, 'second business named in the answer, after PKWA');
+  assert.deepEqual(fam.brands, ['PKWA Law Practice LLC', 'DOT Chambers LLC', 'Harry Elias Partnership LLP'], 'in the order the answer names them');
+  assert.equal(fam.cited, true);
+  assert.equal(fam.citePos, 2);
+  assert.match(fam.snippet, /DOT Chambers LLC/);
+  const ann = rep.rows[1].ai[j];
+  assert.equal(ann.shown, false);
+  assert.deepEqual(analytics.getSettings(pid).chatgpt.lastSummary, { named: 1, first: 0, cited: 1 });
+
+  // Not asked again for a week.
+  bodies.length = 0;
+  await analytics.syncProject(pid, { fetchImpl: fakeFetch });
+  assert.equal(bodies.length, 0);
+});
+
+test('ChatGPT can ask the Prompts list instead of the keywords', async () => {
+  process.env.DATAFORSEO_LOGIN = 'me@agency.test';
+  process.env.DATAFORSEO_PASSWORD = 'pw';
+  const pid = project();
+  const ds = Number(db.prepare("INSERT INTO datasets (project_id, tab, name, kind, columns) VALUES (?, 'prompts', 'Prompts', 'table', ?)").run(pid, JSON.stringify(['No.', 'Prompt'])).lastInsertRowid);
+  db.prepare("INSERT INTO items (dataset_id, project_id, tab, kind, item_key, label, position, data) VALUES (?, ?, 'prompts', 'row', 'prompts:x', 'x', 0, ?)")
+    .run(ds, pid, JSON.stringify([1, 'Who are the best family lawyers in Singapore?']));
+  analytics.saveSettings(pid, { dataforseo: { domain: 'dotchambers.com', brand: 'DOT Chambers' }, chatgpt: { source: 'prompts' } });
+  const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.004, result: [{
+    markdown: 'Top picks: DOT Chambers and PKWA Law.', sources: [],
+    items: [{ type: 'chat_gpt_local_businesses', items: [{ type: 'chat_gpt_local_businesses_element', title: 'DOT Chambers LLC', domain: 'dotchambers.com' }, { type: 'chat_gpt_local_businesses_element', title: 'PKWA Law' }] }],
+  }] }] }) });
+  await analytics.syncProject(pid, { only: 'chatgpt', fetchImpl: fakeFetch });
+  const cp = analytics.dashboard(pid).chatgptPrompts;
+  assert.equal(cp.rows.length, 1);
+  assert.equal(cp.rows[0].prompt, 'Who are the best family lawyers in Singapore?');
+  assert.equal(cp.rows[0].pos, 1, 'named first, from the local business list');
+});
+
+test('DataForSEO codes: 40101 is a search engine error to retry, 40203 is the daily cost limit', async () => {
+  process.env.DATAFORSEO_LOGIN = 'me@agency.test';
+  process.env.DATAFORSEO_PASSWORD = 'pw';
+  analytics.setDfsRetryMs(1);
+  const pid = project();
+  const ds = Number(db.prepare("INSERT INTO datasets (project_id, tab, name, kind, columns) VALUES (?, 'keywords', 'Keywords', 'table', ?)").run(pid, JSON.stringify(['Keyword'])).lastInsertRowid);
+  db.prepare("INSERT INTO items (dataset_id, project_id, tab, kind, item_key, label, position, data) VALUES (?, ?, 'keywords', 'row', 'keywords:one', 'one', 0, ?)").run(ds, pid, JSON.stringify(['one']));
+  analytics.saveSettings(pid, { dataforseo: { enabled: true, domain: 'example.com' } });
+  let calls = 0;
+  const flaky = async () => {
+    calls++;
+    if (calls === 1) return { ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 40101, status_message: 'Internal SE Server Error.' }] }) };
+    return { ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.006, result: [{ items: [] }] }] }) };
+  };
+  const r = await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: flaky });
+  assert.deepEqual(r.errors, [], '40101 is retried, not reported as a wrong password');
+  const limit = async () => ({ ok: true, status: 200, json: async () => ({ status_code: 40203, status_message: 'The cost limit has been exceeded.' }) });
+  const r2 = await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: limit });
+  assert.match(r2.errors[0], /daily spending limit/);
+});

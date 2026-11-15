@@ -680,6 +680,12 @@ app.put('/api/admin/projects/:id/analytics', requireAdmin, (req, res) => {
     gscSite: str(b.gscSite, 200),
     start: start || null,
     country: ['', 'sgp', 'mys', 'aus', 'gbr', 'usa', 'hkg'].includes(b.country) ? b.country : 'sgp',
+    chatgpt: {
+      ...(cur.chatgpt || {}),
+      enabled: Boolean(b.chatgpt && b.chatgpt.enabled),
+      source: b.chatgpt && b.chatgpt.source === 'prompts' ? 'prompts' : 'keywords',
+      frequency: b.chatgpt && b.chatgpt.frequency === 'daily' ? 'daily' : 'weekly',
+    },
     dataforseo: {
       ...(cur.dataforseo || {}),
       enabled: Boolean(b.dataforseo && b.dataforseo.enabled),
@@ -697,6 +703,13 @@ app.put('/api/admin/projects/:id/analytics', requireAdmin, (req, res) => {
     },
   });
   res.json({ ok: true, settings: analytics.getSettings(p.id) });
+});
+
+app.post('/api/admin/projects/:id/chatgpt/test', requireAdmin, async (req, res) => {
+  const p = getProject(req.params.id);
+  const prompt = str(req.body?.prompt, 500);
+  if (!prompt) throw new HttpError(400, 'Type a keyword or question to test.');
+  try { res.json(await analytics.chatgptTest(p.id, prompt)); } catch (err) { throw new HttpError(400, err.message); }
 });
 
 app.post('/api/admin/projects/:id/dataforseo/test', requireAdmin, async (req, res) => {
