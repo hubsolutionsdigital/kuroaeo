@@ -160,3 +160,28 @@ test('snapshots give the "overtook" line', async () => {
   const saved = JSON.parse(db.prepare("SELECT data FROM comp_history WHERE project_id = ? AND day = '2026-11-24'").get(pid).data);
   assert.deepEqual(saved.kw['prenup lawyer'], { 'dotchambers.com': 1 });
 });
+
+test('the client sees the tab once competitors are saved, and lands on it once checked', async () => {
+  const pid = project();
+  assert.equal(competitors.hasData(pid), false);
+  competitors.saveList(pid, [{ name: 'PKWA Law Practice', domain: 'pkwalaw.com' }]);
+  assert.equal(competitors.hasData(pid), 'saved', 'saved before any check: tab shown, comparison on its way');
+  assert.equal(competitors.report(pid).ready, false);
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  assert.equal(competitors.hasData(pid), 'ready');
+});
+
+test('short names in capitals, such as SGH, are matched in capitals only', async () => {
+  const pid = project();
+  const answers = { ...ANSWERS, 'annulment singapore': { markdown: 'SGH runs a clinic. A ksgh or sgh in lower case is not it.', sources: [], brand_entities: [], items: [] } };
+  const f = async (url, opts) => {
+    const [task] = JSON.parse(opts.body);
+    if (url.includes('/chat_gpt/')) return { ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.004, result: [answers[task.keyword]] }] }) };
+    return fakeFetch(url, opts);
+  };
+  await analytics.syncProject(pid, { only: 'chatgpt', fetchImpl: f });
+  competitors.saveList(pid, [{ name: 'Singapore General Hospital', domain: 'sgh.com.sg', aliases: 'SGH' }, { name: 'Other', domain: 'other.sg', aliases: 'sgh' }]);
+  const rep = competitors.report(pid);
+  assert.equal(rep.brands[1].ai.chatgpt, 1);
+  assert.equal(rep.brands[2].ai.chatgpt, 0, 'a short name typed in lower case is not used');
+});

@@ -1898,7 +1898,7 @@ async function startTour(i = 0) {
   S.tab = TAB_ORDER.includes(hash) ? hash : currentStep();
   // Once competitors are set up, the client lands on how they compare.
   S.view = hash === 'performance' ? 'performance' : hash === 'compete' && S.competition ? 'compete' : hash === 'home' ? 'home'
-    : TAB_ORDER.includes(hash) ? 'review' : S.competition ? 'compete' : 'home';
+    : TAB_ORDER.includes(hash) ? 'review' : S.competition === 'ready' ? 'compete' : 'home';
   render();
   let seen = false;
   try { seen = localStorage.getItem(`tour:${token}`) === '1'; } catch { /* ignore */ }

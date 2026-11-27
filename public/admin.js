@@ -752,6 +752,29 @@ async function renderCompetitorsAdmin(body) {
     } catch (err) { toast(err.message, true); refreshBtn.disabled = false; }
   });
 
+  // Checks made before competitors were added hold only the client's place:
+  // one fresh run fills in the comparison.
+  const runChecks = h('button', { class: 'btn primary' }, '↻ Run the Google & ChatGPT checks now');
+  runChecks.addEventListener('click', async () => {
+    runChecks.disabled = true;
+    runChecks.textContent = 'Checking… this takes a minute or two';
+    try {
+      await save();
+      const errors = [];
+      for (const only of ['dataforseo', ...(data.checks.chatgpt ? ['chatgpt'] : []), 'competitors']) {
+        const r = await api('POST', `/api/admin/projects/${p.id}/analytics/sync`, { only });
+        errors.push(...r.errors);
+      }
+      if (errors.length) toast(errors[0], true); else toast('Done. The client now sees the comparison.');
+      refresh();
+    } catch (err) { toast(err.message, true); runChecks.disabled = false; }
+  });
+  const needChecks = data.list.length && !data.fullChecks ? h('div', { class: 'small', style: { background: 'var(--amber)', color: 'var(--amber-ink)', padding: '12px 14px', borderRadius: '10px', display: 'grid', gap: '8px' } },
+    h('div', null, h('strong', null, 'One step left: run the checks once. '),
+      'The Google and ChatGPT results saved so far only recorded this client’s own place, so competitors cannot be found in them yet. Until then the client sees “Your competitor comparison is on its way”.'),
+    data.checks.google ? h('div', { class: 'row-flex' }, runChecks, h('span', null, 'Uses the keywords and settings on the Performance tab, as a normal check would.'))
+      : h('div', null, 'Set the website domain on the Performance tab (Google AI Overview & live rankings card) first.')) : null;
+
   const rep = data.report;
   const preview = rep.ready ? h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'plain' },
     h('thead', null, h('tr', null, ['#', 'Business', 'Score', 'AI answers', 'Google page 1', 'Authority', 'Referring domains'].map((x) => h('th', null, x)))),
@@ -776,6 +799,7 @@ async function renderCompetitorsAdmin(body) {
       h('div', { class: 'muted small' }, `Compared with ${data.yourDomain || 'the client’s website'} (set on the Performance tab). Names are matched in AI answers as whole words, also without “Pte Ltd”, “LLC” and so on; add other names a business is known by.`),
       rowsBox,
       h('div', { class: 'row-flex' }, addBtn, saveBtn, refreshBtn),
+      needChecks,
       status),
     sugCard,
     h('div', { class: 'card card-pad', style: { display: 'grid', gap: '10px' } },

@@ -720,6 +720,8 @@ app.get('/api/admin/projects/:id/competition', requireAdmin, (req, res) => {
     lastRun: comp.lastRun || null, lastCost: comp.lastCost ?? null, lastError: comp.lastError || null,
     report: competitors.report(p.id),
     suggestions: competitors.suggestions(p.id),
+    fullChecks: competitors.hasFullChecks(p.id),
+    checks: { google: Boolean(s.dataforseo && s.dataforseo.domain), chatgpt: Boolean(s.chatgpt && s.chatgpt.enabled) },
   });
 });
 
