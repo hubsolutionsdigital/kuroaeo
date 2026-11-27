@@ -70,7 +70,7 @@ async function refreshFeedback() {
   const finished = steps().filter((x) => x.complete && !doneBefore.has(x.t));
   if (finished.length) setTimeout(() => submitFeedback({ finished: finished.map((x) => x.t) }), 300);
   if (S.view === 'home') { renderHome(document.getElementById('homebody')); return; }
-  if (S.view === 'performance') return;
+  if (S.view === 'performance' || S.view === 'compete') return;
   renderTabs();
   await renderTabBody(true);
 }
@@ -176,10 +176,12 @@ function render() {
         h('button', { class: 'btn', id: 'all-feedback-btn', onclick: openActivity }, '🗂️ All feedback'),
         h('button', { class: 'btn primary', id: 'submit-btn', onclick: () => submitFeedback() }, '📨 Submit feedback'))),
     h('div', { class: 'view-switch', role: 'tablist', 'aria-label': 'View' },
+      S.competition ? h('button', { role: 'tab', 'data-view': 'compete', onclick: () => setView('compete') }, '🏆 Competitive position') : null,
       h('button', { role: 'tab', 'data-view': 'home', onclick: () => setView('home') }, '🏠 Home'),
       h('button', { role: 'tab', 'data-view': 'review', onclick: () => setView('review') }, '✅ Review'),
       h('button', { role: 'tab', 'data-view': 'performance', onclick: () => setView('performance') }, '📈 Performance')),
     h('nav', { class: 'tabs', id: 'tabs', role: 'tablist' }),
+    h('section', { id: 'compbody', hidden: true }),
     h('section', { id: 'homebody', hidden: true }),
     h('section', { id: 'tabbody' }),
     h('section', { id: 'perfbody', hidden: true }));
@@ -195,12 +197,15 @@ function setView(view, initial) {
   });
   const perf = view === 'performance';
   const home = view === 'home';
-  document.getElementById('tabs').hidden = perf || home;
-  document.getElementById('tabbody').hidden = perf || home;
+  const comp = view === 'compete';
+  document.getElementById('tabs').hidden = perf || home || comp;
+  document.getElementById('tabbody').hidden = perf || home || comp;
   document.getElementById('perfbody').hidden = !perf;
   document.getElementById('homebody').hidden = !home;
-  if (!initial) history.replaceState(null, '', home ? location.pathname : `#${perf ? 'performance' : S.tab}`);
-  if (perf) renderPerformance(document.getElementById('perfbody'));
+  document.getElementById('compbody').hidden = !comp;
+  if (!initial) history.replaceState(null, '', comp ? `${location.pathname}#compete` : home ? `${location.pathname}#home` : `#${perf ? 'performance' : S.tab}`);
+  if (comp) renderCompete(document.getElementById('compbody'));
+  else if (perf) renderPerformance(document.getElementById('perfbody'));
   else if (home) renderHome(document.getElementById('homebody'));
   else { renderTabs(); renderTabBody(); }
 }
@@ -1796,6 +1801,7 @@ const TOUR_STEPS = [
     target: '.view-switch',
     title: 'See how your SEO is performing',
     body: [
+      '[compete]🏆 Competitive position shows how you compare with your competitors in Google and in AI answers.',
       'Switch to 📈 Performance for monthly charts of your Google clicks, organic visits, enquiries, rankings and visits from AI assistants.',
       'Switch back to ✅ Review to keep reviewing.',
     ],
@@ -1830,7 +1836,7 @@ async function startTour(i = 0) {
   document.removeEventListener('keydown', tourKeys);
   document.addEventListener('keydown', tourKeys);
   const step = TOUR_STEPS[i];
-  if (step.target && S.view === 'home' && !step.target.startsWith('.view-switch')) setView('review');
+  if (step.target && (S.view === 'home' || S.view === 'compete') && !step.target.startsWith('.view-switch')) setView('review');
   if (step.tab && S.tab !== step.tab && S.datasets.some((d) => d.tab === step.tab)) {
     S.tab = step.tab;
     history.replaceState(null, '', `#${step.tab}`);
@@ -1849,7 +1855,7 @@ async function startTour(i = 0) {
     h('div', { class: 'tour-count' }, `Step ${i + 1} of ${TOUR_STEPS.length}`),
     h('h3', null, step.title),
     step.checklist ? h('ul', { class: 'tour-check' }, step.checklist.map(([k, v]) => h('li', null, h('strong', null, k), ' ', v))) : null,
-    h('div', { class: 'tour-body' }, step.body.map((t) => h('p', null, t.replace('${AGENCY}', S.agency)))),
+    h('div', { class: 'tour-body' }, step.body.filter((t) => !t.startsWith('[compete]') || S.competition).map((t) => h('p', null, t.replace('[compete]', '').replace('${AGENCY}', S.agency)))),
     h('div', { class: 'tour-dots', 'aria-hidden': 'true' }, TOUR_STEPS.map((_, n) => h('span', { class: n === i ? 'on' : null }))),
     h('div', { class: 'tour-actions' },
       h('button', { class: 'btn ghost', onclick: endTour }, last ? 'Close' : 'Skip guide'),
@@ -1890,7 +1896,9 @@ async function startTour(i = 0) {
   }
   const hash = location.hash.slice(1);
   S.tab = TAB_ORDER.includes(hash) ? hash : currentStep();
-  S.view = hash === 'performance' ? 'performance' : TAB_ORDER.includes(hash) ? 'review' : 'home';
+  // Once competitors are set up, the client lands on how they compare.
+  S.view = hash === 'performance' ? 'performance' : hash === 'compete' && S.competition ? 'compete' : hash === 'home' ? 'home'
+    : TAB_ORDER.includes(hash) ? 'review' : S.competition ? 'compete' : 'home';
   render();
   let seen = false;
   try { seen = localStorage.getItem(`tour:${token}`) === '1'; } catch { /* ignore */ }

@@ -115,7 +115,7 @@ async function showProject(id) {
 function renderProject() {
   const { project: p, feedback } = A.current;
   const open = feedback.filter((f) => f.status === 'open').length;
-  const views = [['content', 'Content'], ['upload', 'Upload'], ['performance', 'Performance'], ['feedback', `Feedback${open ? ` (${open})` : ''}`], ['settings', 'Settings']];
+  const views = [['content', 'Content'], ['upload', 'Upload'], ['performance', 'Performance'], ['competitors', 'Competitors'], ['feedback', `Feedback${open ? ` (${open})` : ''}`], ['settings', 'Settings']];
   const body = h('section');
   app.replaceChildren(
     h('div', { class: 'hero' },
@@ -132,7 +132,7 @@ function renderProject() {
       class: `tab${A.view === k ? ' active' : ''}`, href: `#/project/${p.id}/${k}`, style: { textDecoration: 'none' },
     }, label))),
     body);
-  ({ content: renderContent, upload: renderUpload, performance: renderPerformanceAdmin, feedback: renderFeedback, settings: renderSettings }[A.view] || renderContent)(body);
+  ({ content: renderContent, upload: renderUpload, performance: renderPerformanceAdmin, competitors: renderCompetitorsAdmin, feedback: renderFeedback, settings: renderSettings }[A.view] || renderContent)(body);
 }
 
 const refresh = async () => { await loadProject(A.current.project.id); renderProject(); };
@@ -444,6 +444,10 @@ const METRIC_NAMES = {
   'ga4:organic_sessions': 'GA4 organic sessions', 'ga4:organic_key_events': 'GA4 organic key events', 'ga4:organic_revenue': 'GA4 organic revenue', 'ga4:ai_sessions': 'GA4 visits from AI assistants',
 };
 
+const FREQS = [['weekly', 'Every week'], ['2days', 'Every 2 days'], ['daily', 'Every day']];
+const RUNS = { weekly: 4.3, '2days': 15, daily: 30 };
+const FREQ_WORDS = { weekly: 'every week', '2days': 'every 2 days', daily: 'every day' };
+
 async function renderPerformanceAdmin(body) {
   const p = A.current.project;
   body.append(h('div', { class: 'spinner' }));
@@ -467,7 +471,7 @@ async function renderPerformanceAdmin(body) {
   const dfsOn = h('input', { type: 'checkbox', id: 'pf-dfs-on', checked: Boolean(dfs.enabled) });
   const dfsDomain = h('input', { class: 'input', value: dfs.domain || (p.website || '').replace(/^https?:\/\//, '').replace(/\/.*$/, ''), placeholder: 'thehearingroom.com.sg' });
   const dfsBrand = h('input', { class: 'input', value: dfs.brand || p.client_name || p.name, placeholder: 'The Hearing Room' });
-  const dfsFreq = h('select', { class: 'select' }, [['weekly', 'Every week'], ['daily', 'Every day']].map(([v, l]) => h('option', { value: v, selected: (dfs.frequency || 'weekly') === v }, l)));
+  const dfsFreq = h('select', { class: 'select' }, FREQS.map(([v, l]) => h('option', { value: v, selected: (dfs.frequency || 'weekly') === v }, l)));
   const dfsDevice = h('select', { class: 'select' }, [['desktop', 'Desktop'], ['mobile', 'Mobile']].map(([v, l]) => h('option', { value: v, selected: (dfs.device || 'desktop') === v }, l)));
   const dfsLocation = h('input', { class: 'input', value: dfs.location || 'Singapore', placeholder: 'Singapore' });
 
@@ -476,7 +480,7 @@ async function renderPerformanceAdmin(body) {
   const gptSource = h('select', { class: 'select' },
     h('option', { value: 'keywords', selected: (gpt.source || 'keywords') === 'keywords' }, `Each tracked keyword (${gpt.keywords || 0})`),
     h('option', { value: 'prompts', selected: gpt.source === 'prompts' }, `The Prompts list (${gpt.prompts || 0})`));
-  const gptFreq = h('select', { class: 'select' }, [['weekly', 'Every week'], ['daily', 'Every day']].map(([v, l]) => h('option', { value: v, selected: (gpt.frequency || 'weekly') === v }, l)));
+  const gptFreq = h('select', { class: 'select' }, FREQS.map(([v, l]) => h('option', { value: v, selected: (gpt.frequency || 'weekly') === v }, l)));
 
   const save = async () => {
     await api('PUT', `/api/admin/projects/${p.id}/analytics`, {
@@ -578,10 +582,9 @@ async function renderPerformanceAdmin(body) {
   dfsBtn.addEventListener('click', () => sync(dfsBtn, 'dataforseo'));
   const estimate = h('span', { class: 'muted small' });
   const updateEstimate = () => {
-    const runs = dfsFreq.value === 'daily' ? 30 : 4.3;
-    const monthly = (dfs.keywords || 0) * runs * (dfs.costPerCheck || 0.0026);
+    const monthly = (dfs.keywords || 0) * RUNS[dfsFreq.value] * (dfs.costPerCheck || 0.0026);
     estimate.textContent = dfs.keywords
-      ? `${dfs.keywords} keywords × ${dfsFreq.value === 'daily' ? 'every day' : 'every week'} ≈ US$${monthly < 1 ? monthly.toFixed(2) : monthly.toFixed(1)} a month.`
+      ? `${dfs.keywords} keywords × ${FREQ_WORDS[dfsFreq.value]} ≈ US$${monthly < 1 ? monthly.toFixed(2) : monthly.toFixed(1)} a month.`
       : 'Upload the keyword sheet first: every keyword in it is checked.';
   };
   dfsFreq.addEventListener('change', updateEstimate);
@@ -606,8 +609,8 @@ async function renderPerformanceAdmin(body) {
   const gptEstimate = h('span', { class: 'muted small' });
   const updateGptEstimate = () => {
     const n = gptSource.value === 'prompts' ? (gpt.prompts || 0) : (gpt.keywords || 0);
-    const monthly = n * (gptFreq.value === 'daily' ? 30 : 4.3) * (gpt.costPerCheck || 0.004);
-    gptEstimate.textContent = n ? `${n} ${gptSource.value === 'prompts' ? 'prompts' : 'keywords'} × ${gptFreq.value === 'daily' ? 'every day' : 'every week'} ≈ US$${monthly < 1 ? monthly.toFixed(2) : monthly.toFixed(1)} a month.` : (gptSource.value === 'prompts' ? 'Upload the Prompts sheet first.' : 'Upload the keyword sheet first.');
+    const monthly = n * RUNS[gptFreq.value] * (gpt.costPerCheck || 0.004);
+    gptEstimate.textContent = n ? `${n} ${gptSource.value === 'prompts' ? 'prompts' : 'keywords'} × ${FREQ_WORDS[gptFreq.value]} ≈ US$${monthly < 1 ? monthly.toFixed(2) : monthly.toFixed(1)} a month.` : (gptSource.value === 'prompts' ? 'Upload the Prompts sheet first.' : 'Upload the keyword sheet first.');
   };
   gptSource.addEventListener('change', updateGptEstimate);
   gptFreq.addEventListener('change', updateGptEstimate);
@@ -678,6 +681,106 @@ async function renderPerformanceAdmin(body) {
       h('p', { class: 'muted', style: { margin: 0 } }, 'Connect the client’s data to show how the SEO and AEO work is growing their business.'),
       h('a', { class: 'btn', href: `${clientUrl(p)}#performance`, target: '_blank', rel: 'noopener' }, 'View client dashboard ↗')),
     googleCard, dfsCard, gptCard, semCard, dataCard));
+}
+
+/* ---------- competitors ---------- */
+
+async function renderCompetitorsAdmin(body) {
+  const p = A.current.project;
+  body.append(h('div', { class: 'spinner' }));
+  let data;
+  try { data = await api('GET', `/api/admin/projects/${p.id}/competition`); } catch (err) { body.replaceChildren(h('div', { class: 'card empty' }, err.message)); return; }
+  const list = data.list.map((c) => ({ ...c, aliases: (c.aliases || []).join(', ') }));
+  const rowsBox = h('div', { style: { display: 'grid', gap: '12px' } });
+  const addBtn = h('button', { class: 'btn' }, '+ Add competitor');
+
+  const drawRows = () => {
+    rowsBox.replaceChildren(...list.map((c, i) => {
+      const field = (key, label, placeholder) => {
+        const inp = h('input', { class: 'input', value: c[key] || '', placeholder });
+        inp.addEventListener('input', () => { c[key] = inp.value; });
+        return h('label', { class: 'field' }, label, inp);
+      };
+      const pri = h('input', { type: 'checkbox', checked: Boolean(c.priority) });
+      pri.addEventListener('change', () => { c.priority = pri.checked; });
+      return h('div', { class: 'card card-pad', style: { display: 'grid', gap: '10px', background: 'var(--surface-2)' } },
+        h('div', { class: 'between' }, h('strong', null, `Competitor ${i + 1}`),
+          h('button', { class: 'btn sm ghost danger', onclick: () => { list.splice(i, 1); drawRows(); } }, 'Remove')),
+        h('div', { class: 'two-col' },
+          field('name', 'Business name (as people know it)', 'Business name'),
+          field('domain', 'Website', 'example.com'),
+          field('aliases', 'Other names it appears under (comma-separated)', 'Short or former names'),
+          field('gbp', 'Google Business Profile link', 'https://maps.app.goo.gl/…'),
+          field('social', 'Social links (comma-separated)', 'https://instagram.com/…')),
+        h('label', { class: 'row-flex small' }, pri, 'Main competitor (the client sees it flagged)'));
+    }));
+    addBtn.disabled = list.length >= data.max;
+    if (!list.length) rowsBox.append(h('div', { class: 'muted small' }, 'No competitors yet. Add them by hand, or pick from the suggestions.'));
+  };
+  addBtn.addEventListener('click', () => { list.push({ name: '', domain: '', aliases: '', gbp: '', social: '', priority: false }); drawRows(); });
+  drawRows();
+
+  const save = async () => {
+    const r = await api('PUT', `/api/admin/projects/${p.id}/competitors`, { list: list.filter((c) => c.domain.trim()) });
+    toast(`Saved ${r.list.length} ${r.list.length === 1 ? 'competitor' : 'competitors'}.`);
+    refresh();
+  };
+  const saveBtn = h('button', { class: 'btn primary', onclick: () => save().catch((err) => toast(err.message, true)) }, 'Save competitors');
+
+  const sug = data.suggestions.filter((s) => !list.some((c) => c.domain.replace(/^www\./, '') === s.domain));
+  const sugCard = h('div', { class: 'card card-pad', style: { display: 'grid', gap: '10px' } },
+    h('h3', { style: { margin: 0 } }, '💡 Suggested from your checks'),
+    h('p', { class: 'muted small', style: { margin: 0 } }, 'Websites that already show up for this client’s keywords: in Google’s top 10, as AI Overview sources, or named by ChatGPT. Free: read from the checks already made. Businesses ChatGPT names come first; check each one is a real competitor, not a directory or news site.'),
+    sug.length ? h('div', { style: { display: 'grid', gap: '6px' } }, sug.map((s) => h('div', { class: 'between small', style: { borderBottom: '1px solid var(--line)', padding: '6px 0' } },
+      h('div', null, h('strong', null, s.name || s.domain), s.name ? h('span', { class: 'muted' }, ` · ${s.domain}`) : null,
+        h('div', { class: 'muted' }, [s.top10 && `Google top 10 for ${s.top10}`, s.aio && `AI Overview source for ${s.aio}`, s.chatgpt && `named by ChatGPT for ${s.chatgpt}`].filter(Boolean).join(' · '))),
+      h('button', {
+        class: 'btn sm',
+        disabled: list.length >= data.max,
+        onclick: () => { if (list.length >= data.max) return; list.push({ name: s.name || s.domain, domain: s.domain, aliases: '', gbp: '', social: '', priority: false }); drawRows(); toast('Added. Press Save competitors to keep it.'); },
+      }, '+ Add'))))
+      : h('div', { class: 'muted small' }, 'Run the Google and ChatGPT checks on the Performance tab first; suggestions come from their results.'));
+
+  const refreshBtn = h('button', { class: 'btn' }, '↻ Refresh authority & links now');
+  refreshBtn.addEventListener('click', async () => {
+    refreshBtn.disabled = true;
+    try {
+      await save();
+      const r = await api('POST', `/api/admin/projects/${p.id}/competitors/refresh`);
+      if (r.errors.length) toast(r.errors[0], true); else toast('Authority, links and Google footprint updated.');
+      refresh();
+    } catch (err) { toast(err.message, true); refreshBtn.disabled = false; }
+  });
+
+  const rep = data.report;
+  const preview = rep.ready ? h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'plain' },
+    h('thead', null, h('tr', null, ['#', 'Business', 'Score', 'AI answers', 'Google page 1', 'Authority', 'Referring domains'].map((x) => h('th', null, x)))),
+    h('tbody', null, rep.order.map((k) => rep.brands.find((b) => b.key === k)).map((b) => h('tr', { style: b.you ? { fontWeight: 700 } : null },
+      h('td', null, b.rank ? `#${b.rank}` : ''), h('td', null, b.you ? `${b.name} (client)` : b.name), h('td', null, b.score ?? '–'),
+      h('td', null, `${b.ai.total} (${b.ai.aio} AIO · ${b.ai.chatgpt} ChatGPT)`), h('td', null, `${b.google.top10} of ${b.google.checked}`),
+      h('td', null, b.authority.rank ?? '–'), h('td', null, b.authority.referringDomains ?? '–'))))))
+    : h('div', { class: 'muted small' }, list.length ? 'Saved competitors appear here after the next Google or ChatGPT check.' : 'Add competitors to see the comparison.');
+
+  const status = h('div', { class: 'muted small', style: { display: 'grid', gap: '4px' } },
+    data.configured ? null : h('div', { style: { color: 'var(--red-ink)' } }, 'DataForSEO is not set up yet (see the Performance tab).'),
+    h('div', null, data.lastRun ? `Authority and links last updated ${timeAgo(data.lastRun.replace('T', ' ').slice(0, 19))}${data.lastCost !== null ? ` · cost US$${data.lastCost}` : ''}. Refreshed weekly while the Google or ChatGPT checks are on.` : 'Authority and links have not been fetched yet (about US$0.08 per refresh for all domains together).'),
+    data.lastError ? h('div', { style: { color: 'var(--red-ink)' } }, data.lastError) : null,
+    h('div', null, 'Google positions, AI Overview and ChatGPT results for competitors come free with the checks on the Performance tab, on the schedule set there (every week, every 2 days or every day).'));
+
+  body.replaceChildren(h('div', { style: { display: 'grid', gap: '16px', maxWidth: '980px' } },
+    h('div', { class: 'between' },
+      h('p', { class: 'muted', style: { margin: 0 } }, `Up to ${data.max} competitors. Once saved and checked, the client opens the portal on 🏆 Competitive position.`),
+      h('a', { class: 'btn', href: `${clientUrl(p)}#compete`, target: '_blank', rel: 'noopener' }, 'View client’s comparison ↗')),
+    h('div', { class: 'card card-pad', style: { display: 'grid', gap: '12px' } },
+      h('h3', { style: { margin: 0 } }, '🏆 Competitors'),
+      h('div', { class: 'muted small' }, `Compared with ${data.yourDomain || 'the client’s website'} (set on the Performance tab). Names are matched in AI answers as whole words, also without “Pte Ltd”, “LLC” and so on; add other names a business is known by.`),
+      rowsBox,
+      h('div', { class: 'row-flex' }, addBtn, saveBtn, refreshBtn),
+      status),
+    sugCard,
+    h('div', { class: 'card card-pad', style: { display: 'grid', gap: '10px' } },
+      h('h3', { style: { margin: 0 } }, 'What the client sees'),
+      preview)));
 }
 
 /* ---------- feedback inbox ---------- */

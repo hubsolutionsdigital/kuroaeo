@@ -1,0 +1,162 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-competitors-'));
+process.env.DATAFORSEO_LOGIN = 'me@agency.test';
+process.env.DATAFORSEO_PASSWORD = 'pw';
+
+const { db } = require('../lib/db');
+const analytics = require('../lib/analytics');
+const competitors = require('../lib/competitors');
+
+analytics.setDfsRetryMs(1);
+
+function project() {
+  const pid = Number(db.prepare("INSERT INTO projects (name, client_name, website, token) VALUES ('DOT Chambers', 'DOT Chambers LLC', 'dotchambers.com', ?)").run(crypto.randomBytes(8).toString('hex')).lastInsertRowid);
+  const ds = Number(db.prepare("INSERT INTO datasets (project_id, tab, name, kind, columns) VALUES (?, 'keywords', 'Keywords', 'table', ?)").run(pid, JSON.stringify(['Keyword'])).lastInsertRowid);
+  const ins = db.prepare("INSERT INTO items (dataset_id, project_id, tab, kind, item_key, label, position, data) VALUES (?, ?, 'keywords', 'row', ?, ?, ?, ?)");
+  ['family lawyer singapore', 'annulment singapore', 'prenup lawyer'].forEach((k, i) => ins.run(ds, pid, `keywords:${k}`, k, i, JSON.stringify([k])));
+  analytics.saveSettings(pid, {
+    dataforseo: { enabled: true, domain: 'dotchambers.com', brand: 'DOT Chambers LLC', location: 'Singapore' },
+    chatgpt: { enabled: true, source: 'keywords' },
+  });
+  return pid;
+}
+
+const organic = (list) => list.map((d, i) => ({ type: 'organic', rank_group: i + 1, domain: `www.${d}`, url: `https://www.${d}/page` }));
+const SERPS = {
+  'family lawyer singapore': [
+    ...organic(['pkwalaw.com', 'dotchambers.com', 'yeolaw.sg', 'someblog.com']),
+    { type: 'ai_overview', markdown: 'Firms such as PKWA Law Practice and DOT Chambers handle divorces.', references: [{ domain: 'www.pkwalaw.com', source: 'PKWA' }, { domain: 'www.dotchambers.com', source: 'DOT Chambers' }] },
+  ],
+  'annulment singapore': [
+    ...organic(['pkwalaw.com', 'yeolaw.sg', 'wikipedia.org']),
+    { type: 'ai_overview', markdown: 'An annulment declares a marriage void. Yeo & Associates explains the grounds.', references: [{ domain: 'yeolaw.sg', source: 'Yeo & Associates' }] },
+  ],
+  'prenup lawyer': organic(['dotchambers.com', 'yeolaw.sg']),
+};
+const ANSWERS = {
+  'family lawyer singapore': {
+    markdown: '1. **DOT Chambers LLC** - fixed fees.\n2. **PKWA Law Practice LLC**.',
+    sources: [{ domain: 'www.dotchambers.com', title: 'DOT' }],
+    brand_entities: [{ title: 'PKWA Law Practice LLC', urls: [{ domain: 'www.pkwalaw.com' }] }, { title: 'DOT Chambers LLC', urls: [{ domain: 'www.dotchambers.com' }] }],
+    items: [],
+  },
+  'annulment singapore': { markdown: 'Yeo & Associates LLC is often recommended.', sources: [], brand_entities: [{ title: 'Yeo & Associates LLC', urls: [{ domain: 'yeolaw.sg' }] }], items: [] },
+  'prenup lawyer': { markdown: 'DOT Chambers drafts prenuptial agreements.', sources: [], brand_entities: [], items: [] },
+};
+
+const fakeFetch = async (url, opts) => {
+  const [task] = JSON.parse(opts.body);
+  const ok = (result, cost = 0.004) => ({ ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 20000, cost, result }] }) });
+  if (url.includes('/serp/google/organic/')) return ok([{ items: SERPS[task.keyword] }], 0.006);
+  if (url.includes('/chat_gpt/')) return ok([ANSWERS[task.keyword]]);
+  const domains = { 'dotchambers.com': [32, 140, 2100, 900, 1500], 'pkwalaw.com': [41, 300, 9000, 2500, 6000], 'yeolaw.sg': [20, 60, 700, 300, 400] };
+  const items = (f) => task.targets.map((t) => ({ target: t, ...f(domains[t] || [0, 0, 0, 0, 0]) }));
+  if (url.endsWith('/backlinks/bulk_ranks/live')) return ok([{ items: items((v) => ({ rank: v[0] })) }], 0.02);
+  if (url.endsWith('/backlinks/bulk_referring_domains/live')) return ok([{ items: items((v) => ({ referring_main_domains: v[1] })) }], 0.02);
+  if (url.endsWith('/backlinks/bulk_backlinks/live')) return ok([{ items: items((v) => ({ backlinks: v[2] })) }], 0.02);
+  if (url.endsWith('/bulk_traffic_estimation/live')) return ok([{ items: items((v) => ({ metrics: { organic: { count: v[3], etv: v[4] } } })) }], 0.01);
+  throw new Error(`unexpected ${url}`);
+};
+
+test('competitors are read from the Google and ChatGPT checks already made', async () => {
+  const pid = project();
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  await analytics.syncProject(pid, { only: 'chatgpt', fetchImpl: fakeFetch });
+
+  // Suggested from the checks: websites in the top 10, AI sources and businesses ChatGPT names.
+  const sug = competitors.suggestions(pid).map((s) => s.domain);
+  assert.deepEqual(sug.slice(0, 2).sort(), ['pkwalaw.com', 'yeolaw.sg']);
+  assert.ok(!sug.includes('wikipedia.org'), 'directories and encyclopedias are not competitors');
+  assert.ok(!sug.includes('dotchambers.com'), 'the client is not its own competitor');
+
+  // Added after the checks: no new check is needed to see where they are.
+  competitors.saveList(pid, [
+    { name: 'PKWA Law Practice LLC', domain: 'https://www.pkwalaw.com/', priority: true },
+    { name: 'Yeo & Associates', domain: 'yeolaw.sg', aliases: 'Yeo and Associates' },
+    { name: 'Duplicate', domain: 'pkwalaw.com' },
+    { name: 'Ourselves', domain: 'dotchambers.com' },
+  ]);
+  const rep = competitors.report(pid);
+  assert.equal(rep.ready, true);
+  assert.deepEqual(rep.brands.map((b) => b.domain), ['dotchambers.com', 'pkwalaw.com', 'yeolaw.sg']);
+  const [you, pkwa, yeo] = rep.brands;
+  assert.equal(you.you, true);
+  assert.equal(pkwa.priority, true);
+
+  assert.deepEqual([you.google.top10, pkwa.google.top10, yeo.google.top10], [2, 2, 3]);
+  assert.equal(you.google.avgPos, 1.5);
+  assert.equal(yeo.google.avgPos, 2.3);
+  // AI Overview: cited or named. ChatGPT: named or its website cited.
+  assert.deepEqual([you.ai.aio, pkwa.ai.aio, yeo.ai.aio], [1, 1, 1]);
+  assert.deepEqual([you.ai.chatgpt, pkwa.ai.chatgpt, yeo.ai.chatgpt], [2, 1, 1]);
+  assert.equal(you.ai.chatgptFirst, 1, 'named first in the family lawyer answer, before PKWA');
+  // Share of voice: 3 Google + 2 AI Overviews + 3 ChatGPT answers = 8 places to appear.
+  assert.equal(you.sov, Math.round((5 / 8) * 1000) / 10);
+
+  const fam = rep.keywords.find((k) => k.keyword === 'family lawyer singapore');
+  assert.deepEqual(fam.brands.map((b) => b.pos), [2, 1, 3]);
+  assert.deepEqual(fam.brands.map((b) => b.aio), [true, true, false]);
+  assert.deepEqual(fam.chatgpt, [true, true, false]);
+
+  // Without authority data the score uses AI, share of voice and Google only.
+  assert.deepEqual(rep.weights.map((w) => w.key), ['ai', 'sov', 'google']);
+  assert.equal(you.rank, 1);
+  assert.match(rep.wins[0], /Leading all 2 competitors/);
+  assert.ok(rep.wins.some((l) => /Named first by ChatGPT for 1 of 3/.test(l)));
+  assert.ok(rep.wins.some((l) => /only business in the AI answer for 1 search/.test(l)), rep.wins.join('\n'));
+});
+
+test('authority, links and footprint come from one weekly refresh for every domain', async () => {
+  const pid = project();
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  competitors.saveList(pid, [{ name: 'PKWA Law Practice', domain: 'pkwalaw.com' }, { name: 'Yeo & Associates', domain: 'yeolaw.sg' }]);
+  assert.equal(competitors.due(pid), true);
+  const r = await analytics.syncProject(pid, { only: 'competitors', fetchImpl: fakeFetch });
+  assert.deepEqual(r.errors, []);
+  assert.equal(competitors.due(pid), false, 'not again for a week');
+  const rep = competitors.report(pid);
+  const pkwa = rep.brands.find((b) => b.domain === 'pkwalaw.com');
+  assert.deepEqual(pkwa.authority, { rank: 41, referringDomains: 300, backlinks: 9000, keywords: 2500, traffic: 6000 });
+  assert.deepEqual(rep.weights.map((w) => w.key), ['ai', 'sov', 'google', 'authority', 'links', 'content']);
+  assert.equal(rep.weights.reduce((s, w) => s + w.weight, 0), 100);
+  assert.ok(rep.brands.every((b) => b.score >= 0 && b.score <= 100));
+  assert.equal(analytics.getSettings(pid).competition.lastCost, 0.07);
+});
+
+test('no Backlinks plan: the rest still updates and the team is told why', async () => {
+  const pid = project();
+  competitors.saveList(pid, [{ name: 'PKWA', domain: 'pkwalaw.com' }]);
+  const denied = async (url, opts) => {
+    if (url.includes('/backlinks/')) return { ok: true, status: 200, json: async () => ({ status_code: 20000, tasks: [{ status_code: 40204, status_message: 'Access denied. Visit Plans and Subscriptions to activate your subscription.' }] }) };
+    return fakeFetch(url, opts);
+  };
+  const r = await analytics.syncProject(pid, { only: 'competitors', fetchImpl: denied });
+  assert.match(r.errors[0], /Backlinks API switched on/);
+  const pkwa = competitors.report(pid).brands[1];
+  assert.equal(pkwa.authority.rank, null);
+  assert.equal(pkwa.authority.keywords, 2500);
+});
+
+test('snapshots give the "overtook" line', async () => {
+  const pid = project();
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  competitors.saveList(pid, [{ name: 'PKWA Law Practice', domain: 'pkwalaw.com' }]);
+  // A month ago PKWA was ahead on "prenup lawyer" and the client was not in the top 20.
+  db.prepare('INSERT INTO comp_history (project_id, day, data) VALUES (?, ?, ?)').run(pid, '2026-10-20', JSON.stringify({
+    brands: [{ key: 'dotchambers.com', rank: 2 }, { key: 'pkwalaw.com', rank: 1 }],
+    kw: { 'prenup lawyer': { 'pkwalaw.com': 4 }, 'family lawyer singapore': { 'pkwalaw.com': 1, 'dotchambers.com': 2 } },
+  }));
+  const rep = competitors.report(pid, { at: '2026-11-24T10:00:00Z' });
+  assert.ok(rep.wins.some((l) => l === 'Overtook PKWA Law Practice in Google on 1 keyword since 20 Oct.'), rep.wins.join('\n'));
+  assert.equal(rep.wins[0], '#2 of 2 on overall competitive score.', 'PKWA still leads overall: it ranks first for two keywords');
+  assert.ok(!rep.wins.some((l) => /Up from/.test(l)), 'no "up from" line when the overall rank has not improved');
+  competitors.snapshot(pid, '2026-11-24T10:00:00Z');
+  const saved = JSON.parse(db.prepare("SELECT data FROM comp_history WHERE project_id = ? AND day = '2026-11-24'").get(pid).data);
+  assert.deepEqual(saved.kw['prenup lawyer'], { 'dotchambers.com': 1 });
+});

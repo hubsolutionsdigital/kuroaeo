@@ -8,6 +8,7 @@ const { parseWorkbook, primaryColumn, normalizeKey, TABS } = require('./lib/exce
 const { parseBlogDoc, sanitizeEdit, sanitizeIntro, stripTags } = require('./lib/docx');
 const { DocxWriter, withEdits } = require('./lib/docxExport');
 const analytics = require('./lib/analytics');
+const competitors = require('./lib/competitors');
 const alerts = require('./lib/alerts');
 const { sendMail, smtpConfig, emailList } = require('./lib/mailer');
 
@@ -684,12 +685,12 @@ app.put('/api/admin/projects/:id/analytics', requireAdmin, (req, res) => {
       ...(cur.chatgpt || {}),
       enabled: Boolean(b.chatgpt && b.chatgpt.enabled),
       source: b.chatgpt && b.chatgpt.source === 'prompts' ? 'prompts' : 'keywords',
-      frequency: b.chatgpt && b.chatgpt.frequency === 'daily' ? 'daily' : 'weekly',
+      frequency: ['daily', '2days'].includes(b.chatgpt && b.chatgpt.frequency) ? b.chatgpt.frequency : 'weekly',
     },
     dataforseo: {
       ...(cur.dataforseo || {}),
       enabled: Boolean(b.dataforseo && b.dataforseo.enabled),
-      frequency: b.dataforseo && b.dataforseo.frequency === 'daily' ? 'daily' : 'weekly',
+      frequency: ['daily', '2days'].includes(b.dataforseo && b.dataforseo.frequency) ? b.dataforseo.frequency : 'weekly',
       domain: str(b.dataforseo && b.dataforseo.domain, 200),
       brand: str(b.dataforseo && b.dataforseo.brand, 120),
       location: str(b.dataforseo && b.dataforseo.location, 80) || 'Singapore',
@@ -703,6 +704,36 @@ app.put('/api/admin/projects/:id/analytics', requireAdmin, (req, res) => {
     },
   });
   res.json({ ok: true, settings: analytics.getSettings(p.id) });
+});
+
+// ---------- competitors ----------
+
+app.get('/api/admin/projects/:id/competition', requireAdmin, (req, res) => {
+  const p = getProject(req.params.id);
+  const s = analytics.getSettings(p.id);
+  const comp = s.competition || {};
+  res.json({
+    list: competitors.cleanList(comp.list),
+    max: competitors.MAX_COMPETITORS,
+    configured: analytics.dfsConfigured(),
+    yourDomain: (s.dataforseo || {}).domain || p.website || '',
+    lastRun: comp.lastRun || null, lastCost: comp.lastCost ?? null, lastError: comp.lastError || null,
+    report: competitors.report(p.id),
+    suggestions: competitors.suggestions(p.id),
+  });
+});
+
+app.put('/api/admin/projects/:id/competitors', requireAdmin, (req, res) => {
+  const p = getProject(req.params.id);
+  const list = competitors.saveList(p.id, req.body?.list);
+  // A new competitor is found in the checks already stored straight away.
+  competitors.snapshot(p.id);
+  res.json({ ok: true, list });
+});
+
+app.post('/api/admin/projects/:id/competitors/refresh', requireAdmin, async (req, res) => {
+  const p = getProject(req.params.id);
+  res.json(await analytics.syncProject(p.id, { only: 'competitors' }));
 });
 
 app.post('/api/admin/projects/:id/chatgpt/test', requireAdmin, async (req, res) => {
@@ -796,7 +827,13 @@ app.get('/api/c/:token', (req, res) => {
     feedback: listFeedback(p.id),
     progress: tabProgress(p.id),
     contents: reviewContents(p.id),
+    competition: competitors.hasData(p.id),
   });
+});
+
+app.get('/api/c/:token/competition', (req, res) => {
+  const p = projectByToken(req.params.token);
+  res.json(competitors.report(p.id));
 });
 
 app.get('/api/c/:token/datasets/:id', (req, res) => {
