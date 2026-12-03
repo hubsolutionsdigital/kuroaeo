@@ -190,7 +190,10 @@ function rankWins(data) {
   const rows = kws.map((k) => {
     const n = nowPosition(k, data);
     const cands = n === null ? [] : [n];
-    return { keyword: k.keyword, now: cands.length ? Math.round(Math.min(...cands)) : null, start: k.start };
+    // Positions move from day to day, so "reached" counts the best of the
+    // last 28 days: any live check, or Google's best day in Search Console.
+    const best = [n, k.best28].filter((v) => v !== null && v !== undefined);
+    return { keyword: k.keyword, now: cands.length ? Math.round(Math.min(...cands)) : null, best: best.length ? Math.round(Math.min(...best)) : null, start: k.start };
   });
   if (!rows.some((r) => r.now !== null)) return null;
   const count = (key, max) => rows.filter((r) => r[key] !== null && r[key] <= max).length;
@@ -201,7 +204,7 @@ function rankWins(data) {
   return {
     total: rows.length, hasStart,
     page1: count('now', 10), page1Start: count('start', 10),
-    top3: count('now', 3), top3Start: count('start', 3),
+    top3: count('now', 3), top3Start: count('start', 3), top3Reached: count('best', 3),
     improved: improved.length, climb,
   };
 }
@@ -251,7 +254,9 @@ function rankTiles(w) {
   const from = (n, start) => (w.hasStart && n > start ? `▲ up from ${start} at the start` : null);
   const tiles = [
     rankTile('Keywords on Google page 1', String(w.page1), `of ${w.total} keywords`, from(w.page1, w.page1Start), w.page1 > w.page1Start),
-    rankTile('Keywords in the top 3', String(w.top3), `of ${w.total} keywords`, from(w.top3, w.top3Start), w.top3 > w.top3Start),
+    rankTile('Reached the top 3', String(w.top3Reached), `of ${w.total} keywords, in the last 28 days`,
+      w.top3Reached > w.top3Start && w.hasStart ? `▲ ${w.top3Start} at the start · ${w.top3} there in the latest check` : `${w.top3} there in the latest check`,
+      w.top3Reached > w.top3Start && w.hasStart),
   ];
   if (w.hasStart && w.improved) tiles.push(rankTile('Keywords moved up', String(w.improved), `of ${w.total}, since we started`, null));
   if (w.climb) {

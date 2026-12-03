@@ -193,3 +193,25 @@ test('up to ten competitors are kept', () => {
   assert.equal(saved.length, 10);
   assert.equal(saved[9].domain, 'firm10.sg');
 });
+
+test('top 3 counts the best position of the last 28 days, not just the latest check', async () => {
+  const pid = project();
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  // dotchambers.com is #1 for "prenup lawyer" today and absent for "annulment singapore".
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(db.prepare('SELECT position FROM rank_history WHERE project_id = ? AND keyword = ? AND day = ?').get(pid, 'prenup lawyer', today).position, 1);
+  const ago = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  db.prepare('INSERT INTO rank_history (project_id, keyword, day, position) VALUES (?, ?, ?, ?)').run(pid, 'annulment singapore', ago(10), 2);
+  db.prepare('INSERT INTO rank_history (project_id, keyword, day, position) VALUES (?, ?, ?, ?)').run(pid, 'family lawyer singapore', ago(40), 1);
+  // Google's own best day counts too.
+  db.prepare("INSERT INTO live_ranks (project_id, source, keyword, position, best, best_date) VALUES (?, 'gsc', 'family lawyer singapore', 6, 3, '2026-11-20')").run(pid);
+  const kw = Object.fromEntries(analytics.dashboard(pid).keywords.map((k) => [k.keyword, k]));
+  assert.equal(kw['annulment singapore'].livePosition, null);
+  assert.equal(kw['annulment singapore'].best28, 2, 'a check 10 days ago counts');
+  assert.equal(kw['family lawyer singapore'].best28, 2, 'the latest check (#2) beats Search Console’s best day (#3); 40 days ago is too old');
+  assert.equal(kw['prenup lawyer'].best28, 1);
+  // A second check the same day keeps the better position.
+  db.prepare("UPDATE live_ranks SET position = 9 WHERE project_id = ? AND source = 'dataforseo' AND keyword = 'prenup lawyer'").run(pid);
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rank_history WHERE project_id = ? AND keyword = ?').get(pid, 'prenup lawyer').n, 1);
+});
