@@ -255,7 +255,7 @@ function rankTiles(w) {
   const tiles = [
     rankTile('Keywords on Google page 1', String(w.page1), `of ${w.total} keywords`, from(w.page1, w.page1Start), w.page1 > w.page1Start),
     rankTile('Reached the top 3', String(w.top3Reached), `of ${w.total} keywords, in the last 28 days`,
-      w.top3Reached > w.top3Start && w.hasStart ? `▲ ${w.top3Start} at the start · ${w.top3} there in the latest check` : `${w.top3} there in the latest check`,
+      w.top3Reached > w.top3Start && w.hasStart ? `▲ up from ${w.top3Start} at the start` : null,
       w.top3Reached > w.top3Start && w.hasStart),
   ];
   if (w.hasStart && w.improved) tiles.push(rankTile('Keywords moved up', String(w.improved), `of ${w.total}, since we started`, null));
