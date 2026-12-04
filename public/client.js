@@ -1900,6 +1900,7 @@ async function startTour(i = 0) {
   S.view = hash === 'performance' ? 'performance' : hash === 'compete' && S.competition ? 'compete' : hash === 'home' ? 'home'
     : TAB_ORDER.includes(hash) ? 'review' : S.competition === 'ready' ? 'compete' : 'home';
   render();
+  renderChat();
   let seen = false;
   try { seen = localStorage.getItem(`tour:${token}`) === '1'; } catch { /* ignore */ }
   if (!seen) setTimeout(() => startTour(), 600);

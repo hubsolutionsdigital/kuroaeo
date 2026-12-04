@@ -9,6 +9,7 @@ const { parseBlogDoc, sanitizeEdit, sanitizeIntro, stripTags } = require('./lib/
 const { DocxWriter, withEdits } = require('./lib/docxExport');
 const analytics = require('./lib/analytics');
 const competitors = require('./lib/competitors');
+const chat = require('./lib/chat');
 const alerts = require('./lib/alerts');
 const { sendMail, smtpConfig, emailList } = require('./lib/mailer');
 
@@ -830,12 +831,50 @@ app.get('/api/c/:token', (req, res) => {
     progress: tabProgress(p.id),
     contents: reviewContents(p.id),
     competition: competitors.hasData(p.id),
+    chat: chat.enabled(p.id),
   });
 });
 
 app.get('/api/c/:token/competition', (req, res) => {
   const p = projectByToken(req.params.token);
   res.json(competitors.report(p.id));
+});
+
+// The results assistant. The answer streams back as one JSON object per line:
+// {"t": "text"} pieces, {"reset": true} to start the answer again, and
+// {"error": "..."} if something goes wrong after the answer has started.
+app.post('/api/c/:token/chat', async (req, res) => {
+  const p = projectByToken(req.params.token);
+  if (!chat.enabled(p.id)) throw new HttpError(403, 'The assistant is not switched on for this project.');
+  const messages = chat.cleanHistory(req.body?.messages);
+  if (!messages.length) throw new HttpError(400, 'Type a question first.');
+  if (!chat.allow(p.id)) throw new HttpError(429, 'That is a lot of questions in a short time. Please try again a little later, or ask your account manager.');
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Accel-Buffering', 'no');
+  const write = (o) => { if (!res.writableEnded) res.write(`${JSON.stringify(o)}\n`); };
+  try {
+    await chat.reply(p, messages, { agency: AGENCY_NAME, datasets: listDatasets(p.id), write, signal: abort.signal });
+  } catch (err) {
+    if (!abort.signal.aborted) {
+      console.error('chat:', err.status || '', err.message);
+      write({ error: 'Sorry, the assistant could not answer just now. Please try again in a moment.' });
+    }
+  }
+  res.end();
+});
+
+app.get('/api/admin/projects/:id/chat', requireAdmin, (req, res) => {
+  const p = getProject(req.params.id);
+  res.json(chat.overview(p.id));
+});
+
+app.put('/api/admin/projects/:id/chat', requireAdmin, (req, res) => {
+  const p = getProject(req.params.id);
+  chat.setEnabled(p.id, req.body?.enabled);
+  res.json(chat.overview(p.id));
 });
 
 app.get('/api/c/:token/datasets/:id', (req, res) => {

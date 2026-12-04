@@ -1016,7 +1016,31 @@ function renderSettings(body) {
         a.recipients.length ? h('span', { class: 'muted small' }, `Alerts go to ${a.recipients.join(', ')}`) : h('span', { class: 'muted small' }, 'No one gets alerts yet.')));
   }, (err) => alertsCard.replaceChildren(h('div', { class: 'muted small' }, err.message)));
 
-  body.append(form, alertsCard,
+  // The results assistant clients can ask questions in the portal.
+  const chatCard = h('div', { class: 'card card-pad', style: { maxWidth: '640px', marginTop: '16px', display: 'grid', gap: '10px' } },
+    h('h3', { style: { margin: 0 } }, '💬 Results assistant'), h('div', { class: 'spinner' }));
+  const drawChat = (c) => {
+    const toggle = h('input', { type: 'checkbox', checked: c.enabled, disabled: !c.configured });
+    toggle.addEventListener('change', async () => {
+      try { drawChat(await api('PUT', `/api/admin/projects/${p.id}/chat`, { enabled: toggle.checked })); toast(toggle.checked ? 'Assistant switched on.' : 'Assistant switched off.'); } catch (err) { toast(err.message, true); }
+    });
+    chatCard.replaceChildren(...[
+      h('h3', { style: { margin: 0 } }, '💬 Results assistant'),
+      h('p', { class: 'muted small', style: { margin: 0 } }, `An “Ask about your results” button in the client’s portal. It answers questions about their rankings, traffic, AI answers and competitors from this project’s data only, in plain language, and points anything else to you. Up to ${c.limits.hour} questions an hour and ${c.limits.day} a day per project.`),
+      c.configured ? null : h('div', { class: 'small', style: { background: 'var(--amber)', color: 'var(--amber-ink)', padding: '10px 12px', borderRadius: '10px' } },
+        'Not set up yet. In Railway → Variables add ', h('code', null, 'ANTHROPIC_API_KEY'), ' (from console.anthropic.com → API keys), then redeploy.'),
+      h('label', { class: 'row-flex', style: { gap: '8px', fontWeight: 600 } }, toggle, 'Show the assistant to this client'),
+      c.month.questions ? h('div', { class: 'muted small' }, `This month: ${c.month.questions} ${c.month.questions === 1 ? 'question' : 'questions'}${c.month.cost !== null ? ` · about US$${c.month.cost.toFixed(2)}` : ''}`) : null,
+      c.recent.length ? h('details', null,
+        h('summary', { style: { cursor: 'pointer', fontWeight: 600 } }, 'What the client asked recently'),
+        h('div', { style: { display: 'grid', gap: '10px', marginTop: '10px' } }, c.recent.map((r) => h('div', { style: { borderLeft: '3px solid var(--mint-line)', paddingLeft: '10px' } },
+          h('div', { class: 'muted small' }, timeAgo(r.at)),
+          h('div', { style: { fontWeight: 600 } }, r.question),
+          h('div', { class: 'small', style: { whiteSpace: 'pre-wrap', color: 'var(--ink-2)', maxHeight: '160px', overflow: 'auto' } }, r.answer.replace(/\*\*/g, '')))))) : null].filter(Boolean));
+  };
+  api('GET', `/api/admin/projects/${p.id}/chat`).then(drawChat, (err) => chatCard.replaceChildren(h('div', { class: 'muted small' }, err.message)));
+
+  body.append(form, alertsCard, chatCard,
     h('div', { class: 'card card-pad', style: { maxWidth: '640px', marginTop: '16px', display: 'grid', gap: '10px' } },
       h('h3', { style: { margin: 0 } }, 'Review link'),
       h('p', { class: 'muted small', style: { margin: 0 } }, 'Anyone with the link can view and comment. If it was shared with the wrong person, make a new one — the old link stops working immediately.'),
