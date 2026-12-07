@@ -161,6 +161,23 @@ test('snapshots give the "overtook" line', async () => {
   assert.deepEqual(saved.kw['prenup lawyer'], { 'dotchambers.com': 1 });
 });
 
+test('tied businesses still get their own places, in a fixed order', async () => {
+  const pid = project();
+  await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
+  // Neither shows up anywhere, so both score 0.
+  competitors.saveList(pid, [{ name: 'Zeta Law', domain: 'zetalaw.sg' }, { name: 'Alpha Law', domain: 'alphalaw.sg' }, { name: 'PKWA Law Practice', domain: 'pkwalaw.com' }]);
+  const rep = competitors.report(pid);
+  const ranks = rep.brands.map((b) => b.rank).sort((a, b) => a - b);
+  assert.deepEqual(ranks, [1, 2, 3, 4]);
+  const zeta = rep.brands.find((b) => b.name === 'Zeta Law');
+  const alpha = rep.brands.find((b) => b.name === 'Alpha Law');
+  assert.equal(zeta.score, alpha.score);
+  assert.equal(alpha.rank, 3, 'a full tie is settled by name');
+  assert.equal(zeta.rank, 4);
+  assert.deepEqual(rep.order, [...rep.brands].sort((a, b) => a.rank - b.rank).map((b) => b.key));
+  assert.ok(!('_exact' in rep.brands[0]));
+});
+
 test('each business shows its position 3 days ago, and how far it moved', async () => {
   const pid = project();
   await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
