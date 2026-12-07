@@ -19,11 +19,11 @@ function brandLabel(b, { short } = {}) {
     !short && b.priority && !b.you ? h('span', { class: 'chip warn', title: 'One of your main competitors' }, 'Main competitor') : null);
 }
 
-// Movement since about a week ago: ▲ up, ▼ down, or no change.
+// Movement since the check a few days ago: ▲ up, ▼ down, or no change.
 function moveBadge(b, prev, { long } = {}) {
   if (!prev || !b.prev || !b.prev.rank || !b.rank) return null;
   const n = b.move;
-  const was = `#${b.prev.rank}${prev.total !== undefined ? ` of ${prev.total}` : ''} ${prev.label}`;
+  const was = `#${b.prev.rank}${prev.total !== undefined ? ` of ${prev.total}` : ''}, ${prev.label}`;
   if (!n) return h('span', { class: 'move same', title: `Same as ${prev.label}` }, long ? `No change from ${prev.label} (#${b.prev.rank})` : '=');
   const up = n > 0;
   const k = Math.abs(n);
@@ -64,7 +64,7 @@ function drawCompete(root, d) {
     h('div', { class: 'muted small', style: { marginTop: '8px' } }, 'Overall competitive score'),
     h('div', { class: 'rank-score' }, you.score ?? '–', h('span', null, ' / 100')),
     d.previous && you.prev && you.prev.score !== null && you.score !== null && you.prev.score !== you.score
-      ? h('div', { class: 'muted small' }, `${you.score > you.prev.score ? '▲' : '▼'} ${Math.abs(you.score - you.prev.score)} from ${you.prev.score} ${d.previous.label}`) : null);
+      ? h('div', { class: 'muted small' }, `${you.score > you.prev.score ? '▲' : '▼'} ${Math.abs(you.score - you.prev.score)} from ${you.prev.score}, ${d.previous.label}`) : null);
   const winsCard = h('div', { class: 'card summary wins' },
     h('div', { class: 'summary-label' }, 'Highlights'),
     d.wins.length ? h('ul', null, d.wins.map((w) => h('li', null, w))) : h('p', null, 'The first comparison is ready. Highlights appear here as results come in.'));
@@ -79,7 +79,7 @@ function drawCompete(root, d) {
       h('div', { class: 'score-val' }, b.score ?? '–'),
       h('div', { class: 'score-move' }, moveBadge(b, d.previous))))),
     d.previous ? h('div', { class: 'muted small', style: { marginTop: '8px' } },
-      `▲ moved up and ▼ moved down since ${d.previous.label === 'last week' ? `last week (${shortDay(d.previous.day)})` : d.previous.label}; = no change.`) : null,
+      `Compared with the check ${d.previous.label}${d.previous.days <= 13 ? ` (${shortDay(d.previous.day)})` : ''}: ▲ moved up, ▼ moved down, = no change.`) : null,
     h('div', { class: 'muted small', style: { marginTop: '10px' } },
       'Each part compares every business with the strongest in that part, then the parts are combined: ',
       d.weights.map((w) => `${w.label} ${w.weight}%`).join(' · '), '.'));
@@ -104,7 +104,7 @@ function drawCompete(root, d) {
     h('h3', { style: { margin: '0 0 4px' } }, 'Head to head'),
     h('div', { class: 'muted small', style: { marginBottom: '10px' } }, 'The best in each column is highlighted. Click a number to see the detail in Performance.'),
     h('div', { class: 'table-wrap' }, h('table', { class: 'data h2h' },
-      h('thead', null, h('tr', null, h('th', null, 'Business'), h('th', null, 'Position', h('div', { class: 'th-sub' }, d.previous ? `This week vs ${d.previous.label}` : 'This week')), h('th', null, 'Score'), cols.map((c) => h('th', null, c.label, h('div', { class: 'th-sub' }, c.sub))))),
+      h('thead', null, h('tr', null, h('th', null, 'Business'), h('th', null, 'Position', h('div', { class: 'th-sub' }, d.previous ? `Now vs ${d.previous.label}` : 'Now')), h('th', null, 'Score'), cols.map((c) => h('th', null, c.label, h('div', { class: 'th-sub' }, c.sub))))),
       h('tbody', null, ordered.map((b) => h('tr', { class: b.you ? 'you' : null },
         h('td', { class: 'primary' }, brandLabel(b), h('div', { class: 'muted small' }, b.domain)),
         h('td', { class: 'nowrap' }, h('strong', null, b.rank ? `#${b.rank}` : '–'), ' ', moveBadge(b, d.previous),

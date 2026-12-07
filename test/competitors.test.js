@@ -161,22 +161,23 @@ test('snapshots give the "overtook" line', async () => {
   assert.deepEqual(saved.kw['prenup lawyer'], { 'dotchambers.com': 1 });
 });
 
-test('each business shows its position a week ago, and how far it moved', async () => {
+test('each business shows its position 3 days ago, and how far it moved', async () => {
   const pid = project();
   await analytics.syncProject(pid, { only: 'dataforseo', fetchImpl: fakeFetch });
   competitors.saveList(pid, [{ name: 'PKWA Law Practice', domain: 'pkwalaw.com' }, { name: 'Yeo & Associates', domain: 'yeolaw.sg' }]);
   assert.equal(competitors.report(pid, { at: '2026-11-24T10:00:00Z' }).previous, null, 'nothing to compare with yet');
   const put = (day, ranks) => db.prepare('INSERT INTO comp_history (project_id, day, data) VALUES (?, ?, ?)').run(pid, day,
     JSON.stringify({ brands: Object.entries(ranks).map(([key, rank]) => ({ key, rank, score: 50 })), kw: {} }));
-  // Only a check three days ago: compared with that, and dated.
-  put('2026-11-21', { 'dotchambers.com': 3, 'pkwalaw.com': 1, 'yeolaw.sg': 2 });
+  // Only a check yesterday: compared with that while nothing older exists.
+  put('2026-11-23', { 'dotchambers.com': 3, 'pkwalaw.com': 1, 'yeolaw.sg': 2 });
   let rep = competitors.report(pid, { at: '2026-11-24T10:00:00Z' });
-  assert.equal(rep.previous.label, 'on 21 Nov');
-  // With a check a week ago, that one is used.
-  put('2026-11-17', { 'dotchambers.com': 2, 'pkwalaw.com': 3, 'yeolaw.sg': 1 });
+  assert.equal(rep.previous.label, 'yesterday');
+  // A week-old check and a three-day-old one: the three-day-old one is used.
+  put('2026-11-17', { 'dotchambers.com': 1, 'pkwalaw.com': 2, 'yeolaw.sg': 3 });
+  put('2026-11-21', { 'dotchambers.com': 2, 'pkwalaw.com': 3, 'yeolaw.sg': 1 });
   rep = competitors.report(pid, { at: '2026-11-24T10:00:00Z' });
-  assert.equal(rep.previous.label, 'last week');
-  assert.equal(rep.previous.day, '2026-11-17');
+  assert.equal(rep.previous.label, '3 days ago');
+  assert.equal(rep.previous.day, '2026-11-21');
   assert.equal(rep.previous.total, 3);
   const by = Object.fromEntries(rep.brands.map((b) => [b.key, b]));
   for (const b of rep.brands) assert.equal(b.move, b.prev.rank - b.rank);
