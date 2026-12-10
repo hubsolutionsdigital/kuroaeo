@@ -19,7 +19,7 @@ function brandLabel(b, { short } = {}) {
     !short && b.priority && !b.you ? h('span', { class: 'chip warn', title: 'One of your main competitors' }, 'Main competitor') : null);
 }
 
-// Movement since the check a few days ago: ▲ up, ▼ down, or no change.
+// Movement since the check two weeks ago: ▲ up, ▼ down, or no change.
 function moveBadge(b, prev, { long } = {}) {
   if (!prev || !b.prev || !b.prev.rank || !b.rank) return null;
   const n = b.move;
@@ -79,7 +79,7 @@ function drawCompete(root, d) {
       h('div', { class: 'score-val' }, b.score ?? '–'),
       h('div', { class: 'score-move' }, moveBadge(b, d.previous))))),
     d.previous ? h('div', { class: 'muted small', style: { marginTop: '8px' } },
-      `Compared with the check ${d.previous.label}${d.previous.days <= 13 ? ` (${shortDay(d.previous.day)})` : ''}: ▲ moved up, ▼ moved down, = no change.`) : null,
+      `Compared with the check ${d.previous.label}${d.previous.days <= 16 ? ` (${shortDay(d.previous.day)})` : ''}: ▲ moved up, ▼ moved down, = no change.`) : null,
     h('div', { class: 'muted small', style: { marginTop: '10px' } },
       'Each part compares every business with the strongest in that part, then the parts are combined: ',
       d.weights.map((w) => `${w.label} ${w.weight}%`).join(' · '), '.'));
