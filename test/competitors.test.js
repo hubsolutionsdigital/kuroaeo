@@ -231,12 +231,12 @@ test('short names in capitals, such as SGH, are matched in capitals only', async
   assert.equal(rep.brands[2].ai.chatgpt, 0, 'a short name typed in lower case is not used');
 });
 
-test('up to ten competitors are kept', () => {
+test('up to 19 competitors are kept, 20 businesses with the client', () => {
   const pid = project();
-  const list = Array.from({ length: 12 }, (_, i) => ({ name: `Firm ${i + 1}`, domain: `firm${i + 1}.sg` }));
+  const list = Array.from({ length: 22 }, (_, i) => ({ name: `Firm ${i + 1}`, domain: `firm${i + 1}.sg` }));
   const saved = competitors.saveList(pid, list);
-  assert.equal(saved.length, 10);
-  assert.equal(saved[9].domain, 'firm10.sg');
+  assert.equal(saved.length, 19);
+  assert.equal(saved[18].domain, 'firm19.sg');
 });
 
 test('top 3 counts the best position of the last 28 days, not just the latest check', async () => {
