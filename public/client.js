@@ -129,6 +129,24 @@ async function sendReply(root, text) {
   await refreshFeedback();
 }
 
+// "Close" on the client's own open question or change request.
+function closeActions(after) {
+  return (root) => {
+    if (root.status !== 'open' || !['change', 'question'].includes(root.type)) return [];
+    return [h('button', {
+      class: 'btn ghost sm', title: 'No reply needed: close this comment',
+      onclick: async () => {
+        try {
+          await api('POST', `/api/c/${encodeURIComponent(token)}/feedback/${root.id}/close`, { name: getName() });
+          toast('Closed.');
+          await refreshFeedback();
+          if (after) after();
+        } catch (err) { toast(err.message, true); }
+      },
+    }, '✓ Close')];
+  };
+}
+
 function openItemDrawer(item, datasetId) {
   const list = fbByKey().get(item.item_key) || [];
   const threads = threadsOf(list).reverse();
@@ -136,7 +154,7 @@ function openItemDrawer(item, datasetId) {
   addBtn.addEventListener('click', () => { closeDrawer(); feedbackPopover(null, item, datasetId); });
   openDrawer(item.label, `${TAB_META[S.tab].label} · ${threads.length} ${threads.length === 1 ? 'comment' : 'comments'}`,
     threads.length
-      ? threads.map((t) => renderThread(t, { onReply: async (root, text) => { await sendReply(root, text); openItemDrawer(item, datasetId); } }))
+      ? threads.map((t) => renderThread(t, { actions: closeActions(() => openItemDrawer(item, datasetId)), onReply: async (root, text) => { await sendReply(root, text); openItemDrawer(item, datasetId); } }))
       : h('div', { class: 'empty' }, h('div', { class: 'big' }, '💬'), 'No feedback yet. Be the first!'),
     addBtn);
 }
@@ -145,7 +163,7 @@ function openActivity() {
   const threads = threadsOf(S.feedback).reverse();
   openDrawer('All feedback', `${threads.length} ${threads.length === 1 ? 'item' : 'items'} · newest first`,
     threads.length
-      ? threads.map((t) => renderThread(t, { showItem: true, onReply: async (root, text) => { await sendReply(root, text); openActivity(); } }))
+      ? threads.map((t) => renderThread(t, { showItem: true, actions: closeActions(() => openActivity()), onReply: async (root, text) => { await sendReply(root, text); openActivity(); } }))
       : h('div', { class: 'empty' }, h('div', { class: 'big' }, '🗂️'), 'No feedback yet.'));
 }
 
@@ -401,7 +419,7 @@ function renderTabs() {
     const sub = !st.has ? (COMING[st.t] || 'Coming soon')
       : st.complete ? 'Done'
         : st.locked ? 'After the previous step'
-          : st.open ? `${st.open} open ${st.open === 1 ? 'question' : 'questions'}`
+          : st.open ? `${st.open} waiting for reply`
             : `${st.reviewed} of ${st.items} reviewed`;
     const state = st.complete ? 'done' : !st.has ? 'soon' : st.locked ? 'locked' : 'todo';
     return h('button', {
@@ -1326,7 +1344,7 @@ function feedbackLog(side, title, entries, opts = {}) {
     const fn = LOG_FILTERS.find(([fk]) => fk === k)[2];
     const shown = entries.filter((e) => fn(e.t.root));
     list.replaceChildren(...(shown.length ? shown.map((e) => {
-      const card = renderThread(e.t, { onReply: sendReply, showItem: opts.showItem, onQuoteClick: (root) => scrollToMark(root.id) });
+      const card = renderThread(e.t, { onReply: sendReply, actions: closeActions(), showItem: opts.showItem, onQuoteClick: (root) => scrollToMark(root.id) });
       card.dataset.fid = e.t.root.id;
       return card;
     }) : [h('div', { class: 'muted small' }, entries.length ? 'Nothing in this filter.' : opts.empty || 'No feedback yet.')]));

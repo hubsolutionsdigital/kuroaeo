@@ -126,6 +126,20 @@ test('admin upload → client review → agency reply', async (t) => {
   assert.equal(after.body.feedback.find((f) => f.id === question.id).status, 'resolved');
   assert.ok(after.body.feedback.some((f) => f.parent_id === question.id && f.author_role === 'agency'));
 
+  // The client can close a question they sent by mistake; the team sees who closed it.
+  const asked = await call('POST', `/api/c/${tok}/feedback`, { item_key: item.item_key, type: 'question', name: 'Dorothy', comment: 'Just a note, not a question' });
+  assert.equal(asked.status, 200);
+  let fb = (await call('GET', `/api/c/${tok}/feedback`)).body.feedback;
+  const mistake = fb.filter((f) => f.type === 'question' && f.status === 'open').pop();
+  assert.ok(mistake);
+  assert.equal((await call('POST', `/api/c/${tok}/feedback/${mistake.id}/close`, { name: 'Dorothy' })).status, 200);
+  fb = (await call('GET', `/api/c/${tok}/feedback`)).body.feedback;
+  assert.equal(fb.find((f) => f.id === mistake.id).status, 'resolved');
+  assert.ok(fb.some((f) => f.parent_id === mistake.id && /Closed/.test(f.comment) && f.name === 'Dorothy'));
+  assert.equal((await call('POST', `/api/c/${tok}/feedback/${mistake.id}/close`, {})).status, 200, 'closing twice is harmless');
+  assert.equal(fb.filter((f) => f.parent_id === mistake.id).length, 1);
+  assert.equal((await call('POST', `/api/c/other-token/feedback/${mistake.id}/close`, {})).status, 404);
+
   // Next month's upload of the same sheet becomes a new version and keeps feedback on the keyword.
   const fd2 = new FormData();
   fd2.append('file', new Blob([await sampleWorkbook()]), 'Overview.xlsx');

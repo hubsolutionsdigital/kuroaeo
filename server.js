@@ -957,6 +957,26 @@ function validateClientFeedback(b) {
   return { type, name, comment, quote: str(b.quote, 1000), area: str(b.area, 200) };
 }
 
+// The client closes their own question or change request, e.g. when it was
+// only a note or was sent as a question by mistake. A short note in the
+// thread tells the team who closed it.
+app.post('/api/c/:token/feedback/:id/close', (req, res) => {
+  const p = projectByToken(req.params.token);
+  const f = getFeedback(req.params.id);
+  const root = f.parent_id ? getFeedback(f.parent_id) : f;
+  if (root.project_id !== p.id) throw new HttpError(404, 'Feedback not found.');
+  if (root.status !== 'open') return res.json({ ok: true });
+  const name = str(req.body?.name, 80) || 'Client';
+  transaction(() => {
+    db.prepare("UPDATE feedback SET status = 'resolved' WHERE id = ?").run(root.id);
+    db.prepare(`
+      INSERT INTO feedback (project_id, parent_id, dataset_id, tab, item_key, item_label, type, author_role, name, comment, status)
+      VALUES (?, ?, ?, ?, ?, ?, 'reply', 'client', ?, 'Closed: no reply needed.', 'noted')
+    `).run(root.project_id, root.id, root.dataset_id, root.tab, root.item_key, root.item_label, name);
+  });
+  res.json({ ok: true });
+});
+
 app.post('/api/c/:token/feedback', (req, res) => {
   const p = projectByToken(req.params.token);
   const b = req.body || {};
