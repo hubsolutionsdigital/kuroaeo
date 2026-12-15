@@ -156,6 +156,8 @@ test('a fallback restarts the answer and a refusal is replaced with a polite not
     assert.match(r.lines[r.lines.length - 1].t, /can't help with that/);
     const last = db.prepare('SELECT stop FROM chat_log WHERE project_id = ? ORDER BY id DESC').get(pid);
     assert.equal(last.stop, 'refusal');
+    // Only real answers go in the AI impact log, not the refusal.
+    assert.equal(db.prepare("SELECT SUM(count) AS n FROM ai_activity WHERE project_id = ? AND kind = 'chat_answer'").get(pid).n, 1);
   } finally {
     server.close();
     chat.setClient(null);

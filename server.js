@@ -10,6 +10,7 @@ const { DocxWriter, withEdits } = require('./lib/docxExport');
 const analytics = require('./lib/analytics');
 const competitors = require('./lib/competitors');
 const chat = require('./lib/chat');
+const impact = require('./lib/impact');
 const alerts = require('./lib/alerts');
 const { sendMail, smtpConfig, emailList } = require('./lib/mailer');
 
@@ -875,6 +876,36 @@ app.put('/api/admin/projects/:id/chat', requireAdmin, (req, res) => {
   const p = getProject(req.params.id);
   chat.setEnabled(p.id, req.body?.enabled);
   res.json(chat.overview(p.id));
+});
+
+/* ---------- AI impact log (team only) ---------- */
+
+app.get('/api/admin/impact', requireAdmin, (req, res) => {
+  res.json(impact.summary({ months: req.query.months }));
+});
+
+app.put('/api/admin/impact/settings', requireAdmin, (req, res) => {
+  impact.saveSettings({ minutes: req.body?.minutes, before: req.body?.before });
+  res.json(impact.summary());
+});
+
+app.post('/api/admin/impact/entries', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  try {
+    impact.addEntry({ projectId: b.projectId || null, kind: str(b.kind, 20), minutes: b.minutes, note: str(b.note, 1000), date: str(b.date, 10), by: str(b.by, 80) });
+  } catch (err) { throw new HttpError(400, err.message); }
+  res.json(impact.summary());
+});
+
+app.delete('/api/admin/impact/entries/:id', requireAdmin, (req, res) => {
+  if (!impact.removeEntry(req.params.id)) throw new HttpError(404, 'Entry not found.');
+  res.json(impact.summary());
+});
+
+app.get('/api/admin/impact.csv', requireAdmin, (req, res) => {
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="ai-impact-log-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(`\ufeff${impact.csv()}`);
 });
 
 app.get('/api/c/:token/datasets/:id', (req, res) => {

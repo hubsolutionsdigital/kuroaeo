@@ -17,6 +17,7 @@ function route() {
     A.view = parts[2] || 'content';
     return showProject(Number(parts[1]));
   }
+  if (parts[0] === 'impact') return showImpact();
   return showProjects();
 }
 
@@ -26,6 +27,7 @@ function topbar(admin) {
   bar.replaceChildren(admin
     ? h('div', { class: 'row-flex' },
       h('a', { class: 'btn sm', href: '#/' }, 'All projects'),
+      h('a', { class: 'btn sm', href: '#/impact' }, 'AI impact'),
       h('button', { class: 'btn sm', onclick: async () => { await api('POST', '/api/admin/logout'); location.reload(); } }, 'Log out'))
     : '');
 }
@@ -45,6 +47,170 @@ function showLogin() {
   });
   app.replaceChildren(form);
   pw.focus();
+}
+
+/* ---------- AI impact log ---------- */
+
+const hrs = (min) => {
+  const x = min / 60;
+  return x >= 10 ? `${Math.round(x)}` : `${Math.round(x * 10) / 10}`;
+};
+const monthName = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const monthLong = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+async function showImpact() {
+  topbar(true);
+  app.replaceChildren(h('div', { class: 'spinner' }));
+  const [data, list] = await Promise.all([api('GET', '/api/admin/impact'), A.projects.length ? { projects: A.projects } : api('GET', '/api/admin/projects')]);
+  A.projects = list.projects;
+  drawImpact(data);
+}
+
+function drawImpact(d) {
+  const t = d.thisMonth;
+  const head = h('div', { class: 'row-flex', style: { justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' } },
+    h('div', null,
+      h('h2', { style: { margin: 0 } }, 'AI impact log'),
+      h('div', { class: 'muted small', style: { maxWidth: '640px' } },
+        'A running record of the work the portal does for the team, in hours of manual work it replaces. ',
+        'The portal counts its own jobs; hours use the per-task estimates below, which you can change at any time.',
+        d.loggingSince ? ` Logging since ${new Date(`${d.loggingSince.replace(' ', 'T')}Z`).toLocaleDateString()}.` : '')),
+    h('a', { class: 'btn', href: '/api/admin/impact.csv' }, '⬇ Download full log (CSV)'));
+
+  const stats = h('div', { class: 'stats' },
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, `Hours saved, ${monthLong(t.month)}`), h('div', { class: 'v' }, String(t.hours), h('small', null, 'hrs'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'From AI'), h('div', { class: 'v' }, String(t.aiHours), h('small', null, 'hrs'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'From automation'), h('div', { class: 'v' }, String(t.automationHours), h('small', null, 'hrs'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'Logged by the team'), h('div', { class: 'v' }, String(t.manualHours), h('small', null, 'hrs'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, `Last ${d.months.length} months`), h('div', { class: 'v' }, String(d.allHours), h('small', null, 'hrs'))));
+
+  // Stacked monthly bars.
+  const max = Math.max(1, ...d.months.map((m) => m.ai + m.automation + m.manual));
+  const seg = (v, cls) => (v > 0 ? h('div', { class: `imp-seg ${cls}`, style: { height: `${(v / max) * 100}%` } }) : null);
+  const chart = h('div', { class: 'card card-pad' },
+    h('h3', { style: { margin: '0 0 4px' } }, 'Hours saved each month'),
+    h('div', { class: 'imp-legend small muted' },
+      h('span', null, h('i', { class: 'imp-key ai' }), 'AI'),
+      h('span', null, h('i', { class: 'imp-key auto' }), 'Automation'),
+      h('span', null, h('i', { class: 'imp-key manual' }), 'Logged by the team')),
+    h('div', { class: 'imp-chart', role: 'img', 'aria-label': d.months.map((m) => `${monthName(m.month)}: ${hrs(m.ai + m.automation + m.manual)} hours`).join(', ') },
+      d.months.map((m) => {
+        const total = m.ai + m.automation + m.manual;
+        return h('div', { class: 'imp-col', title: `${monthName(m.month)}: AI ${hrs(m.ai)} h, automation ${hrs(m.automation)} h, team-logged ${hrs(m.manual)} h` },
+          h('div', { class: 'imp-val' }, total ? hrs(total) : ''),
+          h('div', { class: 'imp-bar' }, ...[seg(m.manual, 'manual'), seg(m.automation, 'auto'), seg(m.ai, 'ai')].filter(Boolean)),
+          h('div', { class: 'imp-month' }, new Date(`${m.month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' }),
+            h('br'), h('span', { class: 'imp-year' }, m.month.slice(0, 4))));
+      })));
+
+  const kindLabel = (k) => (d.kinds[k] ? d.kinds[k].label : d.manualKinds[k] || k);
+  const byKind = h('div', { class: 'card card-pad' },
+    h('h3', { style: { margin: '0 0 8px' } }, `What it did in ${monthLong(t.month)}`),
+    d.byKind.length
+      ? h('table', { class: 'plain' }, h('tbody', null, d.byKind.map((k) => h('tr', null,
+        h('td', null, kindLabel(k.kind), ' ', d.kinds[k.kind] ? h('span', { class: `chip ${d.kinds[k.kind].type === 'ai' ? 'info' : ''}` }, d.kinds[k.kind].type === 'ai' ? 'AI' : 'Automation') : h('span', { class: 'chip ok' }, 'Team')),
+        h('td', { style: { textAlign: 'right', whiteSpace: 'nowrap' } }, d.kinds[k.kind] ? `${k.count} ${d.kinds[k.kind].unit}${k.count === 1 ? '' : 's'}` : `${k.count} entr${k.count === 1 ? 'y' : 'ies'}`),
+        h('td', { style: { textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 } }, `${hrs(k.minutes)} h`)))))
+      : h('div', { class: 'muted small' }, 'Nothing logged yet this month. Checks, syncs and assistant answers show up here as they run.'));
+
+  const byClient = h('div', { class: 'card card-pad' },
+    h('h3', { style: { margin: '0 0 8px' } }, 'By client, this month'),
+    d.byClient.length
+      ? h('table', { class: 'plain' }, h('tbody', null, d.byClient.map((c) => h('tr', null,
+        h('td', null, h('a', { href: `#/project/${c.projectId}` }, c.name || `Project ${c.projectId}`)),
+        h('td', { style: { textAlign: 'right', fontWeight: 600 } }, `${hrs(c.minutes)} h`)))))
+      : h('div', { class: 'muted small' }, 'No client work logged yet this month.'));
+
+  // Add an entry by hand.
+  const kind = h('select', { class: 'select' }, Object.entries(d.manualKinds).map(([k, v]) => h('option', { value: k }, v)));
+  const proj = h('select', { class: 'select' }, h('option', { value: '' }, 'Agency-wide (no client)'), A.projects.map((p) => h('option', { value: p.id }, p.name)));
+  const date = h('input', { class: 'input', type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const mins = h('input', { class: 'input', type: 'number', min: 0, step: 5, placeholder: 'Minutes' });
+  const note = h('textarea', { class: 'input', rows: 2, maxlength: 1000, placeholder: 'What was done, e.g. "Drafted Ang Mo Kio tender reply with AI: 3 hrs instead of 6"' });
+  const by = h('input', { class: 'input', maxlength: 80, placeholder: 'Your name', value: localStorage.getItem('impactBy') || '' });
+  const minsHint = h('div', { class: 'muted small' });
+  const syncHint = () => {
+    minsHint.textContent = kind.value === 'time' ? 'Minutes saved compared with doing it by hand.'
+      : kind.value === 'training' ? 'Length of the training (not counted as time saved).'
+        : 'Optional. Process changes are kept as evidence, not counted as time saved.';
+  };
+  kind.addEventListener('change', syncHint);
+  syncHint();
+  const form = h('form', { class: 'card card-pad', style: { display: 'grid', gap: '10px', alignContent: 'start' } },
+    h('h3', { style: { margin: 0 } }, 'Log something by hand'),
+    h('div', { class: 'muted small' }, 'For AI use outside the portal (tenders, proposals, content), team training and process changes.'),
+    h('div', { class: 'imp-form-row' }, kind, proj, date),
+    h('div', { class: 'imp-form-row' }, mins, by),
+    minsHint, note,
+    h('div', null, h('button', { class: 'btn primary', type: 'submit' }, 'Add to log')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      try { localStorage.setItem('impactBy', by.value.trim()); } catch { /* private window */ }
+      const next = await api('POST', '/api/admin/impact/entries', { kind: kind.value, projectId: proj.value || null, date: date.value, minutes: mins.value, note: note.value, by: by.value });
+      toast('Added to the AI impact log.');
+      drawImpact(next);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  const entries = h('div', { class: 'card card-pad' },
+    h('h3', { style: { margin: '0 0 8px' } }, 'Logged by the team'),
+    d.entries.length
+      ? h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'plain' }, h('tbody', null, d.entries.map((x) => h('tr', null,
+        h('td', { style: { whiteSpace: 'nowrap' } }, x.at.slice(0, 10)),
+        h('td', null, h('span', { class: `chip ${x.kind === 'time' ? 'ok' : x.kind === 'training' ? 'info' : 'warn'}` }, kindLabel(x.kind).replace(/ \(.*\)$/, '')),
+          h('div', null, x.note), h('div', { class: 'muted small' }, [x.project, x.by].filter(Boolean).join(' · '))),
+        h('td', { style: { textAlign: 'right', whiteSpace: 'nowrap' } }, x.minutes ? `${x.minutes} min` : ''),
+        h('td', null, h('button', { class: 'btn sm ghost', title: 'Remove', onclick: async () => {
+          if (!confirm('Remove this entry from the log?')) return;
+          try { drawImpact(await api('DELETE', `/api/admin/impact/entries/${x.id}`)); } catch (err) { toast(err.message, true); }
+        } }, '✕')))))))
+      : h('div', { class: 'muted small' }, 'Nothing yet. Log tender drafts, proposal writing, training sessions and process changes here.'));
+
+  // Per-task estimates and the "before" numbers.
+  const minInputs = {};
+  const est = h('form', { class: 'card card-pad', style: { display: 'grid', gap: '10px', alignContent: 'start' } },
+    h('h3', { style: { margin: 0 } }, 'Minutes each task takes by hand'),
+    h('div', { class: 'muted small' }, 'Your team’s honest estimate of doing each job manually. Changing these recalculates every month.'),
+    h('table', { class: 'plain' }, h('tbody', null, Object.entries(d.kinds).map(([k, v]) => {
+      minInputs[k] = h('input', { class: 'input', type: 'number', min: 0, max: 600, step: 0.5, value: d.settings.minutes[k], style: { width: '90px' }, 'aria-label': `Minutes per ${v.unit}` });
+      return h('tr', null, h('td', null, v.label), h('td', { style: { whiteSpace: 'nowrap' } }, minInputs[k], ` min / ${v.unit}`));
+    }))),
+    h('div', null, h('button', { class: 'btn', type: 'submit' }, 'Save estimates')));
+  est.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      drawImpact(await api('PUT', '/api/admin/impact/settings', { minutes: Object.fromEntries(Object.entries(minInputs).map(([k, i]) => [k, i.value])) }));
+      toast('Estimates saved.');
+    } catch (err) { toast(err.message, true); }
+  });
+
+  const beforeInputs = {};
+  const before = h('form', { class: 'card card-pad', style: { display: 'grid', gap: '10px', alignContent: 'start' } },
+    h('h3', { style: { margin: 0 } }, 'How things were before the portal'),
+    h('div', { class: 'muted small' }, d.settings.beforeSavedAt
+      ? `Your starting point, saved ${new Date(d.settings.beforeSavedAt).toLocaleDateString()}. Keep it as it was; it is what the results are measured against.`
+      : 'Record your starting point once, so later results have something to be measured against.'),
+    ...d.beforeFields.map(([k, label]) => {
+      const v = d.settings.before[k] ?? '';
+      beforeInputs[k] = k === 'notes'
+        ? h('textarea', { class: 'input', rows: 3, maxlength: 2000 }, String(v))
+        : h('input', { class: 'input', type: 'number', min: 0, step: 'any', value: v, style: { maxWidth: '160px' } });
+      return h('label', { class: 'imp-field' }, h('span', { class: 'small' }, label), beforeInputs[k]);
+    }),
+    h('div', null, h('button', { class: 'btn', type: 'submit' }, 'Save starting point')));
+  before.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      drawImpact(await api('PUT', '/api/admin/impact/settings', { before: Object.fromEntries(Object.entries(beforeInputs).map(([k, i]) => [k, i.value])) }));
+      toast('Starting point saved.');
+    } catch (err) { toast(err.message, true); }
+  });
+
+  app.replaceChildren(head, stats, chart,
+    h('div', { class: 'imp-grid' }, byKind, byClient),
+    h('div', { class: 'imp-grid' }, form, entries),
+    h('div', { class: 'imp-grid' }, est, before));
 }
 
 /* ---------- projects list ---------- */
